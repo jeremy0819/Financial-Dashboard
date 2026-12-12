@@ -4,7 +4,7 @@
 
 GitHub Pages 靜態網站，個人自用投資工具。  
 輸入台股/美股代號 → 抓 FinMind 日收盤 → 六層次分析報告 + 個人資產分析 + 投資計算器。  
-目前版本：**v9.0**
+目前版本：**v9.1**
 
 Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 
@@ -13,10 +13,10 @@ Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 ## 檔案架構
 
 ```
-index.html              殼（HTML + CSS + DB + 全域常數，624 行）
+index.html              殼（HTML + CSS + CSP + DB + 全域常數）
 src/
-  core.js               核心工具函式（fmGet, toast, setMode, uiSave/Restore 等）
-  analysis.js           六層次分析（tabHealth/Valuation/Growth/Debate/Decision/Scenario）
+  core.js               核心工具 + 資安工具（esc, cleanDeep, lsGet, pfNorm, callClaude, 備份還原, toast, setMode, uiSave/Restore）
+  analysis.js           fmGet（快取+合併+限流提示）+ 六層次分析 + callAI/sanitizeAI
   portfolio.js          個人資產（renderPortfolio, pfCompute, P&L, 沉沒基金, 決策紀錄）
   frameworks.js         機構級分析框架引擎（THRESHOLDS, fwTechnical/Risk/Diversification/Value/GrowthDividend/Sentiment, runInstitutional）
   alerts.js             價格警報（getAlerts, checkAlerts, renderAlerts）
@@ -29,9 +29,9 @@ scripts/
   validate.sh           語法 + 結構驗證（支援 index.html + src/*.js）
   sync-db.sh            把 stock-db.js 同步回 index.html
   update-stock.sh       一鍵同步 + 驗證 + commit + push
-  wire-proxy.sh         把 Cloudflare Worker URL 寫進 index.html 的 PROXY_URL
+  wire-proxy.sh         把 Cloudflare Worker URL 寫進 PROXY_URL + CSP connect-src
 worker/
-  index.js              Cloudflare Worker（Anthropic API 代理，隱藏 API Key）
+  index.js              Cloudflare Worker（Anthropic API 代理：Origin + token + 請求白名單 + 限流）
   wrangler.toml         Worker 部署設定
   DEPLOY.md             Worker 部署逐步說明
 .claude/
@@ -58,26 +58,30 @@ worker/
 
 ## 三種 AI 部署模式
 
-`index.html:135` 的 `const PROXY_URL` 決定 AI 功能如何運作：
+index.html 設定區的 `const PROXY_URL` 決定 AI 功能如何運作（`MODEL='claude-sonnet-5-5'`）：
 
 | 模式 | `PROXY_URL` 值 | AI 功能 | 使用者操作 |
 |---|---|---|---|
 | 純 DB 模式（預設） | `null` | 無 AI，精選股顯示策展分析 | 不需任何設定 |
-| 瀏覽器直連（個人 demo） | `null` + 側欄填 Key | 使用者自填 Anthropic Key | 有 Key 的用戶才能用 AI |
-| Cloudflare Worker 代理 | `'https://...'` | 所有訪客直接用 AI | 一次性設定，訪客免填 Key |
+| Cloudflare Worker 代理 | `'https://...'` | 非精選股自動走 AI；持股健診需使用者確認後送出 | 一次性設定；建議設 `ACCESS_TOKEN` 並在側欄填同一組 token |
 
-切換到 Worker 模式：`bash scripts/wire-proxy.sh <Worker URL>`（自動修改 index.html 並 commit）
+切換到 Worker 模式：`bash scripts/wire-proxy.sh <Worker URL>`（自動修改 PROXY_URL + CSP connect-src 並 commit）
+
+> 瀏覽器直連模式已停用（HTML 沒有 API Key 輸入欄）；Key 只放 Worker secret。
 
 ---
 
-## 三種應用模式（前端 UI）
+## 六種應用模式（前端 UI）
 
-側欄有三個模式按鈕，呼叫 `setMode(m)`（`index.html:1127`）：
+側欄的模式按鈕呼叫 `setMode(m)`（`src/core.js`）：
 
 ```
 stock      📈 個股分析    預設模式：輸入代號 → 六層次分析 Tab
-portfolio  📁 個人資產   建立持股組合 → 核心-衛星分析 → AI 健診
+portfolio  📁 個人資產   持股管理 / 機構健診 / 衛星停損 / 市場溫度 / 月度報表 / 沉沒基金 / 決策追蹤
 calc       🧮 投資計算器  複利/定期定額/72法則/台灣定存四種試算
+networth   💰 淨資產追蹤  每月快照 + 趨勢圖
+market     🌍 市場快報    加密 / 外匯 / 恐懼貪婪（單一來源失敗不影響其他）
+compare    ⚖️ 比較分析    雙股雷達圖 + 指標對比
 ```
 
 ---
@@ -122,7 +126,7 @@ Tab 4  投資決策   tabDecision()  BUY/HOLD/AVOID + 催化劑/風險
 Tab 5  情境分析   tabScenario()  樂觀/基準/悲觀 + 升息情境
 ```
 
-`renderTabContent` 的 `fns` 陣列（`index.html:781`）必須與上述 Tab 順序完全對應。
+`renderTabContent` 的 `fns` 陣列（`src/analysis.js`）必須與上述 Tab 順序完全對應。
 
 ---
 
@@ -199,8 +203,30 @@ git push origin main
 3. **新增 Tab**：在 `TABS` 陣列加項目 → 實作 `tabXxx(d)` → 在 `renderTabContent` 的 `fns` 陣列同位置加入
 4. **台股代號**驗證：純數字 4–6 碼 + `.TW` 後綴，上櫃用 `.TWO`
 5. **免責聲明**：每個新功能都要有「僅供參考，非投資建議」（validate.sh 第 6 項會檢查）
-6. **API 端點呼叫**：使用 `getApiEndpoint()`（`index.html:966`）和 `getApiHeaders()`（`index.html:962`），不要寫死 URL 或 headers
-7. **個人資產資料**僅存在使用者瀏覽器 `localStorage`，不上傳
+6. **AI 呼叫**：一律用 `callClaude(system, user, maxTokens)`（`src/core.js`），它內含 `getApiEndpoint()`/`getApiHeaders()`、超時、refusal/截斷檢查；不要自己 fetch、不要送 `temperature`（API `2026-10-21` 會 400）
+7. **個人資產資料**僅存在使用者瀏覽器 `localStorage`，不上傳（AI 健診需使用者 confirm 才送摘要）
+8. **資安規則**（validate.sh 第 8 項會檢查）：見下方「資安規範」
+
+---
+
+## 資安規範（v9.1）
+
+四道關卡，新增功能時必須遵守：
+
+| 關卡 | 規則 | 工具 |
+|---|---|---|
+| 1. 儲存讀取 | localStorage 的 JSON **只能**用 `lsGet(key, 預設值)` 讀（型別檢查 + 清洗 + 損毀回退）；字串用 `lsGetStr` | `src/core.js` |
+| 2. 輸出跳脫 | 任何使用者輸入 / localStorage / FinMind / AI 字串插進 `innerHTML` 或屬性前，一律 `esc()` | `src/core.js` |
+| 3. 外部資料 | FinMind 每列在 `fmGet` 入口經 `fmClean` 剝除 `<>"'\``；AI JSON 經 `sanitizeAI`（列舉白名單 + 夾限） | `src/analysis.js` |
+| 4. 代號白名單 | 股票代號一律 `pfNorm()`：只留 `A-Z0-9.-^`，長度 ≤ 15，純數字自動補 `.TW` | `src/core.js` |
+
+其他：
+- **CSP**（index.html `<meta>`）：`object-src 'none'`、`base-uri 'self'`、`form-action 'none'`；script-src 的 jsDelivr 鎖到 Chart.js 單一檔案路徑。新增外部 API 必須同步加進 `connect-src`
+- **CDN**：jsDelivr 腳本必須鎖完整版本 + `integrity` + `crossorigin="anonymous"`（目前 Chart.js 4.6.2）。Tailwind Play CDN 無法 SRI，是已知殘餘風險
+- **`'unsafe-inline'`**：因大量 inline `onclick`，script-src 暫時保留；要移除需先把事件改成 `addEventListener`
+- `target="_blank"` 必須加 `rel="noopener noreferrer"`；全站 `referrer: no-referrer`
+- **本機備份**：`exportBackup()` / `importBackup()` 只處理 `backupKeys()` 白名單內的 key，**不含** Worker token；還原前每筆都 parse + `cleanDeep`
+- src 腳本帶 `?v=9.1` cache-busting，改版時一起更新
 
 ---
 
@@ -213,7 +239,13 @@ git push origin main
 - **只允許** `POST /v1/messages`，其他路徑回 404
 - 部署指南：`worker/DEPLOY.md`
 
-部署後，用 `wire-proxy.sh` 寫入 URL，`index.html:957–968` 的三個函式會自動切換行為。
+- **請求白名單**：只放行 `model/max_tokens/system/messages/output_config/fallbacks`，模型限 `claude-sonnet-5-5`，`max_tokens ≤ 8000`
+- **選用 `ACCESS_TOKEN`**（`wrangler secret put ACCESS_TOKEN`）：前端從 localStorage `kaku_proxy_token` 帶 `x-proxy-token`
+- **限流**：有 `RATE_LIMITER` binding 用它，否則每 isolate 每 IP 10 分鐘 30 次
+
+部署後，用 `wire-proxy.sh` 寫入 URL，`src/core.js` 的 `getApiEndpoint/getApiHeaders/isAIReady` 會自動切換行為。
+
+> 改前端送出的欄位或模型時，要同步改 `worker/index.js` 的 `ALLOWED_FIELDS` / `ALLOWED_MODELS`，否則 Worker 會回 400。
 
 ---
 

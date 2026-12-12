@@ -6,19 +6,25 @@
 let mktCache=null, mktCacheTs=0, mktTimerId=null;
 
 function mktFetch(url){
-  const ctrl=new AbortController();
-  setTimeout(()=>ctrl.abort(),10000);
-  return fetch(url,{signal:ctrl.signal}).then(r=>r.json());
+  const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),10000);
+  return fetch(url,{signal:ctrl.signal})
+    .then(r=>{ if(!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+    .finally(()=>clearTimeout(timer));
 }
 
 async function fetchMktData(){
   if(mktCache&&Date.now()-mktCacheTs<60000) return mktCache;
   try{
-    const [crypto,fx,fg]=await Promise.all([
+    // allSettled：單一來源失敗不會讓整個面板空白
+    const rs=await Promise.allSettled([
       mktFetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=twd,usd&include_24hr_change=true'),
       mktFetch('https://open.er-api.com/v6/latest/USD'),
       mktFetch('https://api.alternative.me/fng/')
     ]);
+    const val=r=>(r.status==='fulfilled'&&r.value&&typeof r.value==='object')?r.value:{};
+    const [crypto,fx,fg]=rs.map(val);
+    if(rs.every(r=>r.status==='rejected')) return null;
+    if(rs.some(r=>r.status==='rejected')) toast('部分市場數據來源暫時無法連線','warn');
     mktCache={crypto,fx,fg}; mktCacheTs=Date.now();
     return mktCache;
   }catch(e){ return null; }
@@ -75,7 +81,7 @@ async function renderMarket(){
     <div class="flex-1 min-w-0">
       <p class="text-[10px] text-slate-400">${c.name} <span class="font-mono">${c.sym}</span></p>
       <p class="text-sm font-bold tabular-nums text-slate-800">NT$${c.twd?Math.round(c.twd).toLocaleString():'—'}</p>
-      <p class="text-[10px] text-slate-400">US$${c.usd?c.usd.toLocaleString():'—'}</p>
+      <p class="text-[10px] text-slate-400">US$${Number.isFinite(+c.usd)&&+c.usd?(+c.usd).toLocaleString():'—'}</p>
     </div>
     <span class="text-xs font-bold px-2 py-1 rounded-lg tabular-nums ${chgCls(c.chg)}">${chgStr(c.chg)}</span>
   </div>`).join('');
@@ -106,7 +112,7 @@ async function renderMarket(){
           <span class="text-4xl">${fgIcon}</span>
           <div>
             <p class="text-3xl font-bold tabular-nums text-${fgColor}-600">${fgVal}</p>
-            <p class="text-xs text-slate-500">${fgLabel}</p>
+            <p class="text-xs text-slate-500">${esc(fgLabel)}</p>
           </div>
           <div class="ml-auto text-[10px] text-slate-400 text-right leading-5">
             <p>0 = 極度恐慌</p><p>50 = 中性</p><p>100 = 極度貪婪</p>

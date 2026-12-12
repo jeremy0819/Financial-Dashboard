@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>AI 財務健檢系統 v9.0 | 台灣投資理財</title>
+<title>AI 財務健檢系統 v9.1 | 台灣投資理財</title>
 <meta name="description" content="輸入台股/美股代號，抓取 FinMind 日收盤數據，產生六層次深度分析報告。內建核心-衛星雙軌制資產管理與投資計算器。">
 <meta name="theme-color" content="#0f172a">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' cdn.tailwindcss.com cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' fonts.googleapis.com cdnjs.cloudflare.com; font-src fonts.gstatic.com cdnjs.cloudflare.com data:; img-src 'self' data:; connect-src api.finmindtrade.com api.coingecko.com open.er-api.com api.alternative.me api.anthropic.com;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data:; connect-src https://api.finmindtrade.com https://api.coingecko.com https://open.er-api.com https://api.alternative.me https://api.anthropic.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -58,7 +58,7 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
 <aside id="sidebar" class="w-52 bg-slate-900 flex flex-col shrink-0 fixed md:static inset-y-0 left-0 z-40 -translate-x-full md:translate-x-0 transition-transform duration-200">
   <div class="p-4 border-b border-slate-800">
     <p class="text-sm font-bold text-white">🏗️ 財務健檢系統</p>
-    <p class="text-xs text-emerald-400 mt-1 font-mono">● 個人財務 OS v9.0</p>
+    <p class="text-xs text-emerald-400 mt-1 font-mono">● 個人財務 OS v9.1</p>
   </div>
   <div class="p-4 flex-1 flex flex-col gap-4 overflow-auto ns">
     <!-- 模式切換 -->
@@ -101,8 +101,13 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
   </div>
   <div class="p-3 border-t border-slate-800 text-xs text-slate-700">
     <p>數據來源：FinMind（日收盤）</p>
-    <p class="mt-0.5">Personal Finance OS v9.0</p>
+    <p class="mt-0.5">Personal Finance OS v9.1</p>
+    <div id="apiKeySection" class="hidden mt-2"></div>
     <button onclick="toggleDark()" class="mt-2 text-[10px] text-slate-500 hover:text-slate-300 transition-colors no-print">🌙 切換暗黑模式</button>
+    <div class="mt-1.5 flex gap-3 no-print">
+      <button onclick="exportBackup()" class="text-[10px] text-slate-500 hover:text-slate-300 transition-colors" title="把本機所有資料下載成 JSON（不經任何伺服器）">💾 備份</button>
+      <label class="text-[10px] text-slate-500 hover:text-slate-300 transition-colors cursor-pointer" title="從備份 JSON 還原（會覆蓋本機資料）">📂 還原<input type="file" accept="application/json,.json" class="hidden" onchange="importBackup(this)"></label>
+    </div>
     <p class="mt-1 text-slate-600">⚠️ 僅供參考，非投資建議</p>
   </div>
 </aside>
@@ -115,7 +120,7 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
   <header class="bg-white border-b border-slate-200 px-4 md:px-6 py-3 shrink-0 flex items-center gap-3">
     <button class="md:hidden text-xl text-slate-600 shrink-0" onclick="toggleSidebar()" aria-label="選單">☰</button>
     <div class="min-w-0 flex-1">
-      <p id="hTitle" class="text-base font-bold text-slate-800 truncate">🏗️ AI 股票財務健檢系統 v9.0</p>
+      <p id="hTitle" class="text-base font-bold text-slate-800 truncate">🏗️ AI 股票財務健檢系統 v9.1</p>
       <p id="hSub" class="text-xs text-slate-400 mt-0.5">輸入股票代號，抓取日收盤財報 + 六層次深度分析</p>
     </div>
     <button onclick="exportPDF()" class="no-print shrink-0 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 text-xs font-bold rounded-lg transition-colors" title="匯出 PDF">📄</button>
@@ -138,7 +143,7 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
   <div id="welcome" class="flex-1 overflow-y-auto p-6 md:p-10 ns">
     <div class="max-w-2xl mx-auto flex flex-col items-center text-center">
     <p class="text-5xl mb-3">📊</p>
-    <p class="text-base font-bold text-slate-600 mb-1">個人財務 OS v9.0 待命中</p>
+    <p class="text-base font-bold text-slate-600 mb-1">個人財務 OS v9.1 待命中</p>
     <p class="text-sm text-slate-400 mb-6">六層次股票分析 · 淨資產追蹤 · 即時市場快報 · 暗黑模式 · 比較模式 · 價格警報</p>
     <div class="flex gap-2 flex-wrap justify-center mb-4">
       <div class="px-3 py-2 bg-white border border-slate-200 rounded-xl text-center w-20"><p class="text-xl">🏥</p><p class="text-xs text-slate-500 mt-0.5">財務健檢</p></div>
@@ -169,7 +174,22 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
 
       <div class="bg-white border border-emerald-200 rounded-xl p-4 ring-1 ring-emerald-100">
         <div class="flex items-center gap-2 mb-2.5">
-          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">v9.0 NEW</span>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">v9.1 NEW</span>
+          <span class="text-xs font-bold text-slate-700">資安強化 · 本機備份 · 機構健診 · API 快取</span>
+          <span class="ml-auto text-[10px] text-slate-400 tabular-nums">2026-12-12</span>
+        </div>
+        <ul class="space-y-1 text-xs text-slate-500 leading-relaxed">
+          <li>🛡️ <strong class="text-slate-700">XSS 防護</strong>：所有使用者輸入 / 外部 API / AI 回應進畫面前一律跳脫，代號只允許英數字</li>
+          <li>🔒 <strong class="text-slate-700">CSP 收緊</strong>：Chart.js 鎖定版本 + SRI 完整性驗證，移除未使用的外部字型庫，禁止 object / form / base 注入</li>
+          <li>💾 <strong class="text-slate-700">本機備份還原</strong>：一鍵把持股、淨資產、警報匯出成 JSON，換電腦或清快取不怕資料遺失</li>
+          <li>🏛️ <strong class="text-slate-700">機構健診</strong>：個人資產新增 F2/F3/F4/F6/F7/F9 規則引擎分頁</li>
+          <li>⚡ FinMind 5 分鐘快取 + 同請求合併，大幅降低免費額度 429；額度用完時明確提示</li>
+          <li>🧯 市場快報單一來源失敗不再整頁空白；Worker 代理加入請求白名單與存取 token</li>
+        </ul>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl p-4">
+        <div class="flex items-center gap-2 mb-2.5">
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-500 text-white">v9.0</span>
           <span class="text-xs font-bold text-slate-700">暗黑模式 · 比較模式 · 警報系統 · PDF 匯出 · CSP 強化</span>
           <span class="ml-auto text-[10px] text-slate-400 tabular-nums">2026-06-22</span>
         </div>
@@ -216,7 +236,7 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
           <li>📐 財務健檢 Tab 重構：健診摘要 → 三率卡 → 技術訊號 → 圖表 → 策展觀點</li>
           <li>📐 估值分析 Tab 加入 DDM 合理股價 vs 目前收盤價對比</li>
         </ul>
-        <p class="text-[10px] text-slate-400 mt-2">參考來源：<a href="https://statementdog.com" target="_blank" class="underline hover:text-blue-500">財報狗 StatementDog</a> — 獲利性/安全性/成長性/價值評估四大框架 + 三燈健診 + DDM</p>
+        <p class="text-[10px] text-slate-400 mt-2">參考來源：<a href="https://statementdog.com" target="_blank" rel="noopener noreferrer" class="underline hover:text-blue-500">財報狗 StatementDog</a> — 獲利性/安全性/成長性/價值評估四大框架 + 三燈健診 + DDM</p>
       </div>
 
       <div class="bg-white border border-slate-200 rounded-xl p-4">
@@ -302,8 +322,8 @@ html.dark .bg-rose-50{background-color:#3a1a1a!important}
 <script>
 // ─── CONFIG ──────────────────────────────────────────────
 const FM='https://api.finmindtrade.com/api/v4/data';
-const MODEL='claude-sonnet-4-20250514';
-const VERSION='v9.0';
+const MODEL='claude-sonnet-5-5';   // 需 Worker 代理（PROXY_URL）才會實際呼叫
+const VERSION='v9.1';
 const PROXY_URL=null;
 const cache={};
 
@@ -588,15 +608,15 @@ let PF={holdings:[],cash:0}, pfPrices={}, pfChart=null, appMode='stock';
 </script>
 
 <!-- 模組化 JS — 全域載入，無 import/export -->
-<script src="src/core.js"></script>
-<script src="src/analysis.js"></script>
-<script src="src/portfolio.js"></script>
-<script src="src/frameworks.js"></script>
-<script src="src/alerts.js"></script>
-<script src="src/market.js"></script>
-<script src="src/networth.js"></script>
-<script src="src/calculator.js"></script>
-<script src="src/compare.js"></script>
+<script src="src/core.js?v=9.1"></script>
+<script src="src/analysis.js?v=9.1"></script>
+<script src="src/portfolio.js?v=9.1"></script>
+<script src="src/frameworks.js?v=9.1"></script>
+<script src="src/alerts.js?v=9.1"></script>
+<script src="src/market.js?v=9.1"></script>
+<script src="src/networth.js?v=9.1"></script>
+<script src="src/calculator.js?v=9.1"></script>
+<script src="src/compare.js?v=9.1"></script>
 
 <script>
 // ─── INIT ────────────────────────────────────────────────

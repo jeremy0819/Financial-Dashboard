@@ -8,15 +8,35 @@
 // ─────────────────────────────────────────────────────────
 
 // ─── FINMIND REAL-DATA LAYER ─────────────────────────────
-async function fmGet(dataset,id,start){
-  const ctrl=new AbortController();
-  const timer=setTimeout(()=>ctrl.abort(),10000); // 10s 超時
-  try{
-    const r=await fetch(`${FM}?dataset=${dataset}&data_id=${encodeURIComponent(id)}&start_date=${start}`,{signal:ctrl.signal});
-    clearTimeout(timer);
-    const j=await r.json();
-    return (j&&Array.isArray(j.data))?j.data:[];
-  }catch(e){ clearTimeout(timer); return []; }
+// v9.1：5 分鐘記憶體快取 + 同 URL 請求合併（降低 FinMind 429/402）
+//       檢查 HTTP 與 JSON status；外部字串在入口就剝除 HTML 特殊字元
+const FM_TTL=5*60*1000, fmCache=new Map(), fmInflight=new Map();
+let fmWarnAt=0;
+function fmWarn(code){
+  if(Date.now()-fmWarnAt<30000) return; fmWarnAt=Date.now();
+  toast(code===402||code===429?'FinMind 免費額度暫時用完，請稍後再試':`FinMind 回應異常（${code}）`,'warn');
+}
+function fmClean(row){ const o={}; for(const k of Object.keys(row||{})){ const v=row[k]; o[k]=typeof v==='string'?v.replace(/[<>"'`]/g,''):v; } return o; }
+function fmGet(dataset,id,start){
+  const url=`${FM}?dataset=${encodeURIComponent(dataset)}&data_id=${encodeURIComponent(id)}&start_date=${encodeURIComponent(start)}`;
+  const hit=fmCache.get(url);
+  if(hit&&Date.now()-hit.t<FM_TTL) return Promise.resolve(hit.data);
+  if(fmInflight.has(url)) return fmInflight.get(url);
+  const p=(async()=>{
+    const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),10000); // 10s 超時
+    try{
+      const r=await fetch(url,{signal:ctrl.signal});
+      if(!r.ok){ fmWarn(r.status); return []; }
+      const j=await r.json();
+      if(j&&j.status!=null&&j.status!==200){ fmWarn(j.status); return []; }
+      const data=(j&&Array.isArray(j.data))?j.data.map(fmClean):[];
+      if(data.length){ fmCache.set(url,{t:Date.now(),data}); if(fmCache.size>300) fmCache.delete(fmCache.keys().next().value); }
+      return data;
+    }catch(e){ return []; }
+    finally{ clearTimeout(timer); fmInflight.delete(url); }
+  })();
+  fmInflight.set(url,p);
+  return p;
 }
 // 簡單移動平均：回傳與 arr 等長陣列，前 p-1 筆為 null
 function sma(arr,p){
@@ -579,7 +599,7 @@ function renderResults(ticker,d){
 
   // 資料新鮮度橫幅
   const fresh=document.getElementById('freshBar');
-  const userGoal=(localStorage.getItem(GOAL_KEY)||'').trim();
+  const userGoal=esc(lsGetStr(GOAL_KEY).trim());
   const goalBanner=userGoal?`<span class="ml-auto flex items-center gap-1 text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 text-[10px] font-bold max-w-xs truncate" title="${userGoal}">🎯 ${userGoal}</span>`:'';
   if(r){
     const usLag = r.isTW?'':' · 美股約延遲 1 交易日';
@@ -658,22 +678,30 @@ function drawRadar(d){
 // ─── CLAUDE AI（質化六層，以真實數字為依據）──────────────
 async function callAI(ticker,today,real){
   const ctx = real ? `已知即時數據（請以此為準）：股價=${real.priceStr}；P/E=${real.per}；P/B=${real.pbr}；殖利率=${real.divYield}%；月營收年增=${real.revYoY!=null?real.revYoY.toFixed(1)+'%':'NA'}；最新季毛利率=${real.grossM!=null?real.grossM.toFixed(1)+'%':'NA'}；EPS=${real.eps}` : '無即時數據，請以你的知識分析。';
-  const res=await fetch(getApiEndpoint(),{
-    method:'POST',
-    headers:getApiHeaders(),
-    body:JSON.stringify({
-      model:MODEL,
-      max_tokens:1500,
-      temperature:0,
-      system:`你是頂尖機構投資分析師。今天是${today}。嚴格只回傳一個 JSON 物件（不要 markdown、不要任何多餘文字），所有欄位皆為「扁平」結構，鍵名與型別必須完全如下：
+  const raw=await callClaude(`你是頂尖機構投資分析師。今天是${today}。嚴格只回傳一個 JSON 物件（不要 markdown、不要任何多餘文字），所有欄位皆為「扁平」結構，鍵名與型別必須完全如下：
 {"co":"公司中文名","score":整數0-100,"trend":"S或W","rev":"5年營收趨勢","ni":"淨利趨勢","fcf":"FCF狀況","margin":"利潤率趨勢","debt":"債務水平","hsum":"財務總結30字內","pe":"目前P/E","ipe":"同業P/E","dcf":"DCF合理價含單位","cur":"當前股價含單位","verd":"U或O或F","verdz":"低估或高估或合理","vsum":"估值總結","mkt":"目標市場規模","rate":"產業增長率","ai":"AI技術優勢","y5":"5年展望","y10":"10年展望","gsum":"成長總結","bull":["多頭1","多頭2","多頭3"],"bear":["空頭1","空頭2","空頭3"],"bal":"平衡結論","act":"BUY或HOLD或AVOID","actz":"買入或持有或避開","st":"短期展望","lt":"長期展望","cat":["催化劑1","催化劑2","催化劑3"],"risk":["風險1","風險2","風險3"],"why":"建議理由25字內","sc":{"best":{"label":"樂觀","color":"emerald","trigger":"觸發條件","eps":"EPS預估","target":"目標價","upside":"上行幅度","note":"說明"},"base":{"label":"基準","color":"blue","trigger":"觸發條件","eps":"EPS預估","target":"目標價","upside":"上行幅度","note":"說明"},"worst":{"label":"悲觀","color":"red","trigger":"觸發條件","eps":"EPS預估","target":"目標價","upside":"下行幅度","note":"說明"}}}`,
-      messages:[{role:'user',content:`分析股票：${ticker}。${ctx}`}]
-    })
-  });
-  const json=await res.json();
-  if(json.error) throw new Error(json.error.message||'API 錯誤');
-  const raw=json.content.filter(b=>b.type==='text').map(b=>b.text).join('');
-  return JSON.parse(raw.replace(/```json|```/g,'').trim());
+    `分析股票：${ticker}。${ctx}`, 8000);
+  let obj;
+  try{ obj=JSON.parse(raw.replace(/```json|```/g,'').trim()); }catch(e){ throw new Error('AI 回傳的 JSON 格式無效'); }
+  return sanitizeAI(obj);
+}
+// AI 回應關卡：剝除 HTML 特殊字元 + 列舉欄位白名單 + 數值夾限（AI 文字會直接進 innerHTML / class 名稱）
+function sanitizeAI(o){
+  o=cleanDeep(o);
+  if(!o||typeof o!=='object'||Array.isArray(o)) throw new Error('AI 回傳格式錯誤');
+  const pick=(v,ok,def)=>ok.includes(v)?v:def;
+  o.score=Math.max(0,Math.min(100,Math.round(+o.score)||50));
+  o.trend=pick(o.trend,['S','W'],'W');
+  o.verd=pick(o.verd,['U','O','F'],'F');
+  o.act=pick(o.act,['BUY','HOLD','AVOID'],'HOLD');
+  ['bull','bear','cat','risk'].forEach(k=>{ o[k]=(Array.isArray(o[k])?o[k]:[]).filter(x=>typeof x==='string').slice(0,8); });
+  const scDef={best:['樂觀','emerald'],base:['基準','blue'],worst:['悲觀','red']};
+  if(o.sc&&typeof o.sc==='object'){
+    const sc={};
+    Object.keys(scDef).forEach(k=>{ const v=o.sc[k]; if(v&&typeof v==='object') sc[k]={...v,label:typeof v.label==='string'?v.label:scDef[k][0],color:pick(v.color,['emerald','blue','red','amber'],scDef[k][1])}; });
+    o.sc=Object.keys(sc).length===3?sc:null;
+  } else o.sc=null;
+  return o;
 }
 
 // ─── TERMINAL ANIMATION ──────────────────────────────────
@@ -688,17 +716,16 @@ function addLine(text,color,delay){
 
 // ─── MAIN RUN ────────────────────────────────────────────
 async function run(){
-  let ticker=document.getElementById('inp').value.trim().toUpperCase();
+  const ticker=pfNorm(document.getElementById('inp').value); // 白名單字元 + 純數字自動補 .TW
   if(!ticker) return;
-  if(/^\d{4,6}[A-Z]?$/.test(ticker)) ticker+='.TW'; // 純數字台股代號自動補 .TW
   document.getElementById('inp').value=ticker;
   uiSave();
   toggleSidebar(false); // 手機：開始分析即收起側欄
   const now=new Date();
   const timeStr=`${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
   const dateStr=document.getElementById('cDate').textContent;
-  const useAI=false;
-  const cacheKey=`${ticker}|db`;
+  const useAI=isAIReady()&&!DB[ticker];   // 有 Worker 代理時，非精選股才呼叫 AI（精選股用策展內容，省成本）
+  const cacheKey=`${ticker}|${useAI?'ai':'db'}`;
 
   document.getElementById('term').innerHTML='';
   document.getElementById('loader').classList.remove('hidden');
@@ -708,7 +735,7 @@ async function run(){
   document.getElementById('runBtn').disabled=true;
 
   [
-    {t:`> [${timeStr}] 初始化分析引擎 v7.0`,c:'#4ade80',d:40},
+    {t:`> [${timeStr}] 初始化分析引擎 ${VERSION}`,c:'#4ade80',d:40},
     {t:`> [DATE] ${dateStr} ｜ 標的: ${ticker}`,c:'#22d3ee',d:140},
     {t:`> [FETCH] 連線 FinMind 抓取日收盤財報數據...`,c:'#4ade80',d:260},
     {t:`> [DB] 載入策展資料庫質化分析...`,c:'#94a3b8',d:420},
@@ -717,7 +744,7 @@ async function run(){
   ].forEach(l=>addLine(l.t,l.c,l.d));
 
   try{
-    if(cache[cacheKey]){
+    if(cache[cacheKey]&&Date.now()-cache[cacheKey]._at<10*60*1000){ // 10 分鐘內有效，避免整天掛著看到舊價
       addLine(`> [CACHE] 命中快取，直接呈現`,'#86efac',0);
       const cached=cache[cacheKey];
       setTimeout(()=>finish(ticker,cached),500);
@@ -740,11 +767,11 @@ async function run(){
     if(narr.real&&narr._src==='gen') narr.co=narr.real.name?narr.real.name:(narr.real.market?`${ticker} (${narr.real.market})`:narr.co);
     const minWait=new Promise(r=>setTimeout(r,800));
     await minWait;
-    cache[cacheKey]=narr;
+    narr._at=Date.now(); cache[cacheKey]=narr;
     addLine(`> [✓] 分析完成！正在生成報告...`,'#86efac',0);
     setTimeout(()=>finish(ticker,narr),600);
   } catch(e){
-    addLine(`> [ERROR] ${e.message}`,'#f87171',0);
+    addLine(`> [ERROR] ${e.message}`,'#f87171',0); // addLine 用 textContent，安全
     setTimeout(()=>{
       const fb=JSON.parse(JSON.stringify(DB[ticker]||fallback(ticker)));
       fb._src=DB[ticker]?'db':'gen';

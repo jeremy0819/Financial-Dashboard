@@ -304,13 +304,13 @@ function renderInstitutional(){
     </div>
     <div class="bg-white border border-slate-200 rounded-xl p-4 md:col-span-2">
       <p class="text-xs font-bold text-slate-600 mb-2">🚩 風險旗標（${R.flags.length}）</p>
-      ${R.flags.length?R.flags.map(f=>`<p class="text-[11px] text-red-500 leading-relaxed">• ${f}</p>`).join(''):'<p class="text-xs text-emerald-600">無風險旗標</p>'}
+      ${R.flags.length?R.flags.map(f=>`<p class="text-[11px] text-red-500 leading-relaxed">• ${esc(f)}</p>`).join(''):'<p class="text-xs text-emerald-600">無風險旗標</p>'}
     </div>
   </div>`;
   // 行動優先序
   if(R.actions.length) html+=`<div class="bg-white border border-indigo-200 rounded-xl p-4 mt-3">
     <p class="text-xs font-bold text-slate-600 mb-2">📋 行動優先序 ${srcBadge('framework')}</p>
-    ${R.actions.map((a,i)=>`<p class="text-[11px] text-slate-600 leading-relaxed"><b class="text-indigo-600">${i+1}.</b> ${a.txt}</p>`).join('')}
+    ${R.actions.map((a,i)=>`<p class="text-[11px] text-slate-600 leading-relaxed"><b class="text-indigo-600">${i+1}.</b> ${esc(a.txt)}</p>`).join('')}
   </div>`;
   // 逐檔三維訊號表
   html+=`<div class="bg-white border border-slate-200 rounded-xl p-4 mt-3 overflow-x-auto ns">
@@ -323,11 +323,11 @@ function renderInstitutional(){
       const t=p.tech, riskBad=p.risk.verdict==='ACTION';
       const vCol=p.value.verdict==='Step4 通過'?'text-emerald-600':p.value.verdict==='Step4 未過'?'text-amber-600':'text-slate-400';
       return `<tr class="border-b border-slate-100 ${riskBad?'bg-red-50':''}">
-        <td class="px-1.5 py-1.5 font-bold">${p.row.name||p.row.t}</td>
+        <td class="px-1.5 py-1.5 font-bold">${esc(p.row.name||p.row.t)}</td>
         <td class="px-1.5 py-1.5">${t.trend||'—'}</td>
         <td class="px-1.5 py-1.5 text-right tabular-nums">${t.rsi!=null?t.rsi.toFixed(0):'—'}</td>
         <td class="px-1.5 py-1.5">${t.verdict||'—'}</td>
-        <td class="px-1.5 py-1.5 ${riskBad?'text-red-500 font-bold':'text-emerald-600'}">${riskBad?p.risk.reasons[0]:'✓'}</td>
+        <td class="px-1.5 py-1.5 ${riskBad?'text-red-500 font-bold':'text-emerald-600'}">${riskBad?esc(p.risk.reasons[0]):'✓'}</td>
         <td class="px-1.5 py-1.5 ${vCol}">${p.value.verdict}</td>
       </tr>`;
     }).join('')}
@@ -338,17 +338,17 @@ function renderInstitutional(){
   html+=`<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
     <div class="bg-white border border-slate-200 rounded-xl p-4">
       <p class="text-xs font-bold text-slate-600 mb-2">🧩 多元化 F2 <span class="text-[10px] font-normal ${R.divSig.verdict==='OK'?'text-emerald-600':'text-red-500'}">${R.divSig.verdict}</span></p>
-      ${R.divSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${r}</p>`).join('')}
+      ${R.divSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${esc(r)}</p>`).join('')}
       <p class="text-[10px] text-slate-400 mt-1.5">科技因子暴露 ${R.divSig.factor_exposure.toFixed(1)}%（上限 ${THRESHOLDS.SINGLE_FACTOR_MAX}%）</p>
     </div>
     <div class="bg-white border border-slate-200 rounded-xl p-4">
       <p class="text-xs font-bold text-slate-600 mb-2">⚖️ 成長 vs 股息 F9 <span class="text-[10px] font-normal ${R.gdSig.verdict==='OK'?'text-emerald-600':'text-amber-600'}">${R.gdSig.verdict}</span></p>
-      ${R.gdSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${r}</p>`).join('')}
-      <div class="mt-1.5">${R.gdSig.classified.map(x=>`<span class="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 mr-1 mb-1">${x.name} ${x.type}${x.yield!=null?' '+x.yield.toFixed(1)+'%':''}</span>`).join('')}</div>
+      ${R.gdSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${esc(r)}</p>`).join('')}
+      <div class="mt-1.5">${R.gdSig.classified.map(x=>`<span class="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 mr-1 mb-1">${esc(x.name)} ${esc(x.type)}${x.yield!=null?' '+x.yield.toFixed(1)+'%':''}</span>`).join('')}</div>
     </div>
     <div class="bg-white border border-slate-200 rounded-xl p-4">
       <p class="text-xs font-bold text-slate-600 mb-2">🌡️ 情緒 F7 <span class="text-[10px] font-normal">${R.sentSig.verdict} ${R.sentSig.score}</span></p>
-      ${R.sentSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${r}</p>`).join('')}
+      ${R.sentSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${esc(r)}</p>`).join('')}
       <p class="text-[11px] font-bold ${R.sentSig.score>THRESHOLDS.SENTIMENT_GREED?'text-red-500':'text-slate-600'} mt-1">→ ${R.sentSig.action_bias}</p>
     </div>
   </div>`;

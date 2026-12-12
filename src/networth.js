@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────
 
 const NW_KEY='kaku_networth_v1';
-function getNWData(){ try{ return JSON.parse(localStorage.getItem(NW_KEY)||'[]'); }catch(e){ return []; } }
+function getNWData(){ return lsGet(NW_KEY,[]).filter(r=>r&&typeof r==='object'&&/^\d{4}-\d{2}$/.test(r.ym||'')); }
 function saveNWData(d){ try{ localStorage.setItem(NW_KEY,JSON.stringify(d)); }catch(e){} }
 let nwChart=null,nwPieChart=null;
 
