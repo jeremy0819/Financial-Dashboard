@@ -7,9 +7,11 @@
 // ─────────────────────────────────────────────────────────
 
 // ─── 持股管理 ─────────────────────────────────────────────
-function pfLoadTemplate(){ PF=JSON.parse(JSON.stringify(KAKU_TEMPLATE)); pfSave(); renderPortfolio(); }
+function pfLoadTemplate(){ PF=JSON.parse(JSON.stringify(KAKU_TEMPLATE)); pfSave(); pfActiveTab='holdings'; renderPortfolio(); toast('已載入範例：把股數改成你自己的，再按「更新報價」','info'); }
 function pfClear(){ if(!confirm('確定清空所有持股？（僅清除本機瀏覽器資料）')) return; PF={holdings:[],cash:0}; pfPrices={}; pfSave(); renderPortfolio(); toast('已清空持股組合','info'); }
-function pfEdit(i,f,v){ if(!PF.holdings[i]) return; PF.holdings[i][f]=(f==='shares'||f==='cost')?(Number(v)||0):(f==='ticker'?pfNorm(v):v); pfSave(); pfRecompute(); if(f==='ticker') pfFetchOne(PF.holdings[i].ticker); }
+function pfEdit(i,f,v){ if(!PF.holdings[i]||!['ticker','name','track','shares','cost'].includes(f)) return;
+  if(f==='track'&&!['core','satellite','defense'].includes(v)) return;
+  PF.holdings[i][f]=(f==='shares'||f==='cost')?Math.max(0,Number(v)||0):(f==='ticker'?pfNorm(v):cleanDeep(String(v)).slice(0,40)); pfSave(); pfRecompute(); if(f==='ticker') pfFetchOne(PF.holdings[i].ticker); }
 
 // 編輯代號後自動抓該檔報價（免按「更新報價」即可看到現價/市值/名稱）
 async function pfFetchOne(t){
@@ -35,7 +37,7 @@ function pfFillNames(t){
 }
 function pfAdd(){ PF.holdings.push({ticker:'',name:'',track:'core',shares:0,cost:0}); pfSave(); renderPortfolio(); }
 function pfDel(i){ PF.holdings.splice(i,1); pfSave(); renderPortfolio(); }
-function pfSetCash(v){ PF.cash=Number(v)||0; pfSave(); pfRecompute(); }
+function pfSetCash(v){ PF.cash=Math.max(0,Number(v)||0); pfSave(); pfRecompute(); }
 
 // 抓取組合內每檔現價 + 產業
 async function runPortfolio(){
@@ -107,7 +109,7 @@ function pfRiskHeatmap(c, g){
   if(!priced.length) return '';
   const sorted=priced.slice().sort((a,b)=>(a.plPct||0)-(b.plPct||0));
   const inBreakeven=sorted.filter(r=>Math.abs(r.plPct)<3);
-  const alertBanner=inBreakeven.length?`<div class="mb-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-700 font-bold">⚠️ 損益兩平警戒區（±3%）：${inBreakeven.map(r=>r.ticker||(r.name||'')).join('、')} — 建議確認持倉邏輯</div>`:'';
+  const alertBanner=inBreakeven.length?`<div class="mb-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-700 font-bold">⚠️ 損益兩平警戒區（±3%）：${inBreakeven.map(r=>esc(r.ticker||r.name||'')).join('、')} — 建議確認持倉邏輯</div>`:'';
   const rows=sorted.map(r=>{
     const pp=r.plPct;
     const barColor=pp<-10?'bg-red-500':pp<-5?'bg-red-400':pp<-2?'bg-amber-400':pp<0?'bg-amber-300':pp<5?'bg-emerald-300':pp<15?'bg-emerald-500':'bg-emerald-600';
@@ -115,7 +117,7 @@ function pfRiskHeatmap(c, g){
     const barW=Math.min(Math.abs(pp)*4,100);
     const sign=pp>=0?'+':'';
     return `<div class="flex items-center gap-2 text-xs py-1">
-      <span class="w-14 font-mono text-slate-600 truncate shrink-0" title="${r.name||r.ticker}">${r.ticker||r.name}</span>
+      <span class="w-14 font-mono text-slate-600 truncate shrink-0" title="${esc(r.name||r.ticker)}">${esc(r.ticker||r.name)}</span>
       <div class="flex-1 h-3.5 bg-slate-100 rounded overflow-hidden relative">
         <div class="${barColor} h-full rounded transition-all" style="width:${barW}%"></div>
       </div>
@@ -144,24 +146,21 @@ function pfRiskHeatmap(c, g){
 
 function renderPortfolio(){
   const el=document.getElementById('portfolio'); if(!el) return;
-  if(!PF.holdings.length){
-    el.innerHTML=`<div class="max-w-md mx-auto text-center py-16">
-      <p class="text-5xl mb-3">📁</p>
-      <p class="text-base font-bold text-slate-500 mb-1">個人資產分析 · 核心-衛星雙軌制</p>
-      <p class="text-sm text-slate-400 mb-6">建立投資組合，依雙軌制框架檢核配置紀律。<br>資料只存在本機瀏覽器（localStorage），不會上傳。</p>
+  const emptyHTML=`<div class="max-w-md mx-auto text-center py-10">
+      <p class="text-4xl mb-2">💼</p>
+      <p class="text-sm font-bold text-slate-600 mb-1">還沒有持股</p>
+      <p class="text-xs text-slate-400 mb-5">新增持股後，系統會依核心-衛星雙軌制檢查配置與停損。<br>資料只存在這台裝置的瀏覽器，不會上傳。</p>
       <div class="flex gap-2 justify-center">
-        <button onclick="pfLoadTemplate()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold rounded-lg">載入雙軌制範本</button>
-        <button onclick="pfAdd()" class="px-5 py-2.5 bg-white border border-slate-300 text-slate-700 text-sm font-bold rounded-lg hover:bg-slate-50">➕ 手動新增</button>
+        <button onclick="pfAdd()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold rounded-lg">➕ 新增第一檔</button>
+        <button onclick="pfLoadTemplate()" class="px-4 py-2 bg-white border border-slate-300 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-50">載入範例組合</button>
       </div></div>`;
-    return;
-  }
   const c=pfCompute(), g=c.gross||1;
   const priced=c.rows.some(r=>r.value!=null);
-  const pfTab=typeof pfActiveTab!=='undefined'?pfActiveTab:'holdings';
-  const tabNav=['holdings','stoploss','mkttemp','monthly','sinking','decisions'].map((k,i)=>{
-    const labels=['📊 持股管理','🛑 衛星停損','🌡️ 市場溫度','📅 月度報表','🏦 沉沒基金','📈 決策追蹤'];
+  const pfTab=PF_TABS.includes(pfActiveTab)?pfActiveTab:'holdings';
+  const tabNav=PF_TABS.map((k,i)=>{
+    const labels=['📊 持股','🩺 健診','💵 收支','📈 決策紀錄'];
     const active=pfTab===k;
-    return `<button onclick="pfSwitchTab('${k}')" class="px-3 py-2 text-xs font-bold whitespace-nowrap border-b-2 transition-colors ${active?'border-blue-600 text-blue-700':'border-transparent text-slate-400 hover:text-slate-600'}">${labels[i]}</button>`;
+    return `<button onclick="pfSwitchTab('${k}')" class="flex-1 sm:flex-none px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-colors ${active?'border-blue-600 text-blue-700':'border-transparent text-slate-400 hover:text-slate-600'}">${labels[i]}</button>`;
   }).join('');
   const trackOpt=sel=>['core','satellite','defense'].map(k=>`<option value="${k}" ${k===sel?'selected':''}>${TRACKS[k].label}</option>`).join('');
   const rowsHtml=c.rows.map((r,i)=>{
@@ -171,8 +170,8 @@ function renderPortfolio(){
     const beIcon=pp!=null?(Math.abs(pp)<3?'<span class="text-amber-500 text-[11px]" title="損益兩平警戒區 ±3%">⚠️</span>':pp<-10?'<span class="text-rose-500 text-[11px]" title="深度虧損">🔴</span>':''):'';
     const beTooltip=r.cost&&r.price!=null?`title="成本${r.cost.toFixed(2)} → 現價${r.price.toFixed(2)}，距損益兩平 ${pp!=null?(pp>=0?'+':'')+pp.toFixed(1)+'%':'—'}"`:'';
     return `<tr class="border-b border-slate-100 ${rowBg} hover:bg-blue-50/40 transition-colors">
-    <td class="px-1.5 py-1"><input value="${r.ticker||''}" onchange="pfEdit(${i},'ticker',this.value);this.value=(PF.holdings[${i}]||{}).ticker||this.value" placeholder="2330.TW 或 2330" title="台股可只打數字(自動補.TW)，美股直接打代號如 NVDA" class="w-20 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs font-mono focus:outline-none focus:border-blue-400"></td>
-    <td class="px-1.5 py-1"><input value="${(r.name||'').replace(/"/g,'&quot;')}" onchange="pfEdit(${i},'name',this.value)" class="w-24 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-blue-400"></td>
+    <td class="px-1.5 py-1"><input value="${esc(r.ticker)}" onchange="pfEdit(${i},'ticker',this.value);this.value=(PF.holdings[${i}]||{}).ticker||this.value" placeholder="2330.TW 或 2330" title="台股可只打數字(自動補.TW)，美股直接打代號如 NVDA" class="w-20 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs font-mono focus:outline-none focus:border-blue-400"></td>
+    <td class="px-1.5 py-1"><input value="${esc(r.name)}" onchange="pfEdit(${i},'name',this.value)" class="w-24 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs focus:outline-none focus:border-blue-400"></td>
     <td class="px-1.5 py-1"><input type="number" value="${r.shares||''}" placeholder="股數" title="持有股數" onchange="pfEdit(${i},'shares',this.value)" class="w-20 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs text-right tabular-nums focus:outline-none focus:border-blue-400"></td>
     <td class="px-1.5 py-1"><input type="number" step="0.01" value="${r.cost||''}" placeholder="每股成本" title="每股平均買入價（可留空）" onchange="pfEdit(${i},'cost',this.value)" class="w-24 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs text-right tabular-nums focus:outline-none focus:border-blue-400"></td>
     <td class="px-1.5 py-1"><select onchange="pfEdit(${i},'track',this.value)" class="bg-slate-50 border border-slate-200 rounded px-1 py-1 text-xs focus:outline-none focus:border-blue-400">${trackOpt(r.track)}</select></td>
@@ -183,15 +182,19 @@ function renderPortfolio(){
     <td class="px-1 py-1 text-center"><button onclick="pfDel(${i})" class="text-slate-300 hover:text-red-500" title="刪除">✕</button></td>
   </tr>`;}).join('');
   // 主內容依 pfTab 切換
+  const has=PF.holdings.length>0;
   let pfMainContent='';
   if(pfTab==='holdings'){
-    pfMainContent=`
-    <div id="pfSummary" class="grid grid-cols-2 sm:grid-cols-5 gap-2">${pfSummaryHTML(c)}</div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      ${card(`<p class="text-xs font-bold text-slate-600 mb-2">🥧 三軌配置</p><div style="position:relative;height:220px;width:100%"><canvas id="cvPf"></canvas></div>`)}
-      ${card(`<p class="text-xs font-bold text-slate-600 mb-1">📏 雙軌制紀律檢核 ${srcBadge('framework')}</p><div id="pfRulesBox">${pfRulesHTML(c)}</div>`)}
+    pfMainContent=!has?emptyHTML:`
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <p class="text-[11px] text-slate-400">${priced?'報價：FinMind 日收盤':'💡 填好股數後按「更新報價」，才會算出市值與配置'}</p>
+      <div class="flex gap-2">
+        <button onclick="pfAdd()" class="px-3 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-bold rounded-lg hover:bg-slate-50">➕ 新增</button>
+        <button id="pfRun" onclick="runPortfolio()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg">🔄 更新報價</button>
+      </div>
     </div>
-    ${card(`<div class="flex items-center justify-between mb-2">
+    <div id="pfSummary" class="grid grid-cols-2 sm:grid-cols-5 gap-2">${pfSummaryHTML(c)}</div>
+    ${card(`<div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
         <p class="text-xs font-bold text-slate-600">持股明細</p>
         <div class="text-xs text-slate-400 flex items-center gap-1">防禦現金 <input type="number" value="${PF.cash||0}" onchange="pfSetCash(this.value)" class="w-24 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 text-xs text-right tabular-nums focus:outline-none focus:border-blue-400"></div>
       </div>
@@ -202,42 +205,40 @@ function renderPortfolio(){
         <th class="px-1.5 py-1 text-right font-medium">市值</th><th class="px-1.5 py-1 text-right font-medium">權重</th>
         <th class="px-1.5 py-1 text-right font-medium">損益</th><th class="px-1 py-1"></th>
       </tr></thead><tbody>${rowsHtml}</tbody></table></div>
-      <p class="text-[11px] text-slate-400 mt-2">💡 <b>股數</b>＝你持有的股數；<b>成本/股</b>＝每股平均買入價（用於計算損益，只想看配置可留空）。現價／市值／權重／損益由系統依報價自動計算。</p>`)}
-    ${card(`<p class="text-xs font-bold text-slate-600 mb-2">📋 配置健診（依雙軌制紀律）${srcBadge('framework')}</p>
+      <div class="flex justify-between items-start gap-3 mt-2">
+        <p class="text-[11px] text-slate-400">台股可只打數字（自動補 .TW）；成本可留空，只看配置也行。</p>
+        <button onclick="pfClear()" class="shrink-0 text-[11px] text-slate-400 hover:text-red-500">🗑 清空全部</button>
+      </div>`)}
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      ${card(`<p class="text-xs font-bold text-slate-600 mb-2">🥧 三軌配置</p><div style="position:relative;height:220px;width:100%"><canvas id="cvPf"></canvas></div>`)}
+      ${card(`<p class="text-xs font-bold text-slate-600 mb-1">📏 紀律檢核 ${srcBadge('framework')}</p><div id="pfRulesBox">${pfRulesHTML(c)}</div>`)}
+    </div>
+    ${card(`<p class="text-xs font-bold text-slate-600 mb-2">📋 配置建議 ${srcBadge('framework')}</p>
       <div id="pfAdviceBox">${pfAdviceHTML(c)}</div>`)}
-    ${pfRiskHeatmap(c,g)}
     ${card(renderAlerts())}`;
-  } else if(pfTab==='stoploss'){
-    pfMainContent=renderSatStopLoss(c);
-  } else if(pfTab==='mkttemp'){
-    pfMainContent=`<div id="mktTempSection" class="space-y-4"><p class="text-xs text-slate-400">⏳ 正在抓取市場溫度指標...</p></div>`;
-  } else if(pfTab==='monthly'){
-    pfMainContent=renderMonthlyPL();
-  } else if(pfTab==='sinking'){
-    pfMainContent=renderSinkingFund();
+  } else if(pfTab==='health'){
+    pfMainContent=!has?`<p class="text-xs text-slate-400 text-center py-10">先到「📊 持股」新增持股，再回來做健診。</p>`:
+      renderInstitutional()
+      +`<div class="border-t border-slate-100 pt-4">${renderSatStopLoss(c)}</div>`
+      +pfRiskHeatmap(c,g)
+      +(isAIReady()?card(`<div class="flex items-center justify-between gap-3"><div><p class="text-xs font-bold text-slate-600">🤖 AI 配置健診</p>
+          <p class="text-[11px] text-slate-400 mt-0.5">只送名稱、比重、損益%（不含股數/成本），送出前會再確認</p></div>
+          <button onclick="pfAI()" class="shrink-0 px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-lg">請 AI 看看</button></div>
+          <div id="pfAiBox" class="mt-2"></div>`):'');
+  } else if(pfTab==='cash'){
+    pfMainContent=renderMonthlyPL()+`<div class="border-t border-slate-100 pt-4">${renderSinkingFund()}</div>`;
   } else if(pfTab==='decisions'){
     pfMainContent=renderDecisionLog();
   }
 
-  el.innerHTML=`<div class="max-w-5xl mx-auto space-y-4">
-    <div class="flex items-center justify-between flex-wrap gap-2">
-      <div><p class="text-base font-bold text-slate-800">📁 個人資產分析 · 核心-衛星雙軌制</p>
-        <p class="text-xs text-slate-400">資料只存本機瀏覽器 ｜ 報價 FinMind 日收盤${priced?'':' ｜ 尚未更新報價'}</p></div>
-      <div class="flex gap-2">
-        <button onclick="pfAdd()" class="px-3 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-bold rounded-lg hover:bg-slate-50">➕ 新增</button>
-        <button onclick="pfClear()" class="px-3 py-2 bg-white border border-slate-300 text-slate-400 text-xs font-bold rounded-lg hover:bg-red-50 hover:text-red-500">清空</button>
-        <button id="pfRun" onclick="runPortfolio()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg">🔄 更新報價並分析</button>
-        <button onclick="exportPDF()" class="px-3 py-2 bg-white border border-slate-300 text-slate-500 text-xs font-bold rounded-lg hover:bg-slate-50 no-print" title="匯出 PDF">📄 PDF</button>
-      </div>
-    </div>
+  el.innerHTML=`<div class="max-w-5xl mx-auto space-y-3">
     <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
       <div class="border-b border-slate-100 flex overflow-x-auto ns">${tabNav}</div>
-      <div class="p-4 space-y-4 fade-in">${pfMainContent}</div>
+      <div class="p-3 md:p-4 space-y-4 fade-in">${pfMainContent}</div>
     </div>
     <p class="text-[11px] text-slate-400 text-center pt-1">⚠️ 本工具為個人紀律輔助，數據來自第三方 API，不構成投資建議。</p>
   </div>`;
-  if(pfTab==='holdings') drawPortfolio(c);
-  if(pfTab==='mkttemp') fetchAndRenderMarketTemp();
+  if(pfTab==='holdings'&&has) drawPortfolio(c);
 }
 
 function drawPortfolio(c){
@@ -282,9 +283,9 @@ function pfAdvice(c){
   if(sat>30) tips.push(`衛星倉 ${sat.toFixed(1)}% 超過 30% 上限：動能曝險過大，嚴設停損、分批降低。`);
   else if(sat<20&&valued.some(r=>r.track==='satellite')) tips.push(`衛星倉 ${sat.toFixed(1)}% 低於 20%：動能參與偏少，趨勢確認時可小量布局。`);
   if(def<15) tips.push(`防禦現金 ${def.toFixed(1)}% 低於 15%：緩衝不足，建議提高現金以備修正加碼。`);
-  valued.filter(r=>r.value/g*100>=15).forEach(r=>tips.push(`${r.name||r.ticker} 占 ${(r.value/g*100).toFixed(1)}%，超過單一個股 15% 上限：集中度偏高。`));
+  valued.filter(r=>r.value/g*100>=15).forEach(r=>tips.push(`${esc(r.name||r.ticker)} 占 ${(r.value/g*100).toFixed(1)}%，超過單一個股 15% 上限：集中度偏高。`));
   Object.entries(c.byInd).forEach(([k,v])=>{ const p=v/g*100; if(p>=35) tips.push(`產業「${k}」合計 ${p.toFixed(1)}%，超過 35% 上限：產業集中風險偏高。`); });
-  c.rows.filter(r=>r.track==='satellite'&&r.value!=null&&r.value/g*100>=5).forEach(r=>tips.push(`衛星股 ${r.name||r.ticker} 占 ${(r.value/g*100).toFixed(1)}%，超過衛星單檔 5% 上限。`));
+  c.rows.filter(r=>r.track==='satellite'&&r.value!=null&&r.value/g*100>=5).forEach(r=>tips.push(`衛星股 ${esc(r.name||r.ticker)} 占 ${(r.value/g*100).toFixed(1)}%，超過衛星單檔 5% 上限。`));
   return {passCount:rules.filter(r=>r.pass).length, total:rules.length, tips};
 }
 function pfAdviceHTML(c){
@@ -305,7 +306,9 @@ function pfAdviceHTML(c){
 }
 function pfPLstr(r){ return r.pl!=null?(r.pl>0?'+':'')+Math.round(r.pl).toLocaleString()+(r.plPct!=null?`<span class="text-[10px]"> (${r.plPct>0?'+':''}${r.plPct.toFixed(1)}%)</span>`:''):'—'; }
 let pfActiveTab='holdings'; // v7.0 portfolio sub-tab state
-function pfSwitchTab(tab){ pfActiveTab=tab; renderPortfolio(); }
+const PF_TABS=['holdings','health','cash','decisions'];
+const PF_TAB_ALIAS={inst:'health',stoploss:'health',monthly:'cash',sinking:'cash',mkttemp:'holdings'};
+function pfSwitchTab(tab){ pfActiveTab=PF_TAB_ALIAS[tab]||tab; renderPortfolio(); }
 
 // 只就地更新計算結果（不重建輸入框 → 不重設捲動、不失焦）
 function pfRecompute(){
@@ -327,21 +330,17 @@ function pfRecompute(){
 // AI 配置健診
 async function pfAI(){
   const box=document.getElementById('pfAiBox'); if(!box) return;
-  if(!isAIReady()){ box.innerHTML='<p class="text-xs text-amber-600">請先於左側填入 Anthropic API Key（sk-ant-...）</p>'; return; }
+  if(!isAIReady()){ box.innerHTML='<p class="text-xs text-amber-600">AI 尚未啟用：需部署 Cloudflare Worker 並執行 scripts/wire-proxy.sh（見 worker/DEPLOY.md）</p>'; return; }
+  if(!confirm('AI 健診會把「持股名稱、比重、損益%、總市值」送到 Anthropic 分析（不含股數/成本明細）。確定送出？')) return;
   const c=pfCompute(), g=c.gross||1;
   box.innerHTML='<p class="text-xs text-slate-400">⏳ Claude 配置健診中...</p>';
   const lines=c.rows.filter(r=>r.value!=null).map(r=>`${r.name||r.ticker}(${TRACKS[r.track].label}/${r.industry||'未分類'}) ${(r.value/g*100).toFixed(1)}% 損益${r.plPct!=null?(r.plPct>0?'+':'')+r.plPct.toFixed(1)+'%':'NA'}`).join('；');
   const summ=`總市值${Math.round(c.gross).toLocaleString()}；核心${((c.byTrack.core||0)/g*100).toFixed(0)}% 衛星${((c.byTrack.satellite||0)/g*100).toFixed(0)}% 防禦${((c.byTrack.defense||0)/g*100).toFixed(0)}%。持股：${lines||'（尚未更新報價）'}`;
   try{
-    const res=await fetch(getApiEndpoint(),{method:'POST',
-      headers:getApiHeaders(),
-      body:JSON.stringify({model:MODEL,max_tokens:900,temperature:0,
-        system:'你是價值投資與資產配置顧問，依「核心-衛星雙軌制」（核心70-80%價值長抱、衛星20-30%動能停損、防禦現金>15%；單一個股<15%、單一產業<35%、衛星單檔<5%）健診投資組合。用繁體中文、條列、具體可執行，聚焦配置失衡、集中風險與衛星紀律，不要客套與免責聲明。',
-        messages:[{role:'user',content:'請健診以下投資組合：'+summ}]})});
-    const j=await res.json(); if(j.error) throw new Error(j.error.message||'API 錯誤');
-    const txt=j.content.filter(b=>b.type==='text').map(b=>b.text).join('');
-    box.innerHTML=`<div class="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">${txt.replace(/[<>]/g,m=>m==='<'?'&lt;':'&gt;')}</div>`;
-  }catch(e){ box.innerHTML=`<p class="text-xs text-red-500">AI 健診失敗：${e.message}</p>`; }
+    const txt=await callClaude('你是價值投資與資產配置顧問，依「核心-衛星雙軌制」（核心70-80%價值長抱、衛星20-30%動能停損、防禦現金>15%；單一個股<15%、單一產業<35%、衛星單檔<5%）健診投資組合。用繁體中文、條列、具體可執行，聚焦配置失衡、集中風險與衛星紀律，不要客套與免責聲明。',
+      '請健診以下投資組合：'+summ, 4000);
+    box.innerHTML=`<div class="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">${esc(txt)}</div>`;
+  }catch(e){ box.innerHTML=`<p class="text-xs text-red-500">AI 健診失敗：${esc(e.message)}</p>`; }
 }
 
 // ─── 衛星停損監控 ────────────────────────────────────────
@@ -354,36 +353,16 @@ function stopLossLight(dist){
   return {light:'🔴',label:'已破月線 ⚠️',cls:'text-red-600',signal:'red'};
 }
 
-async function fetchSatMA20(ticker){
-  const isTW=/\.TWO?$/.test(ticker);
-  try{
-    let prices;
-    if(isTW){
-      const id=ticker.replace(/\.TWO?$/,'');
-      const data=await fmGet('TaiwanStockPrice',id,daysAgo(80));
-      prices=data.slice().sort((a,b)=>a.date<b.date?-1:1).map(p=>Number(p.close));
-    } else {
-      const data=await fmGet('USStockPrice',ticker,daysAgo(80));
-      prices=data.slice().sort((a,b)=>a.date<b.date?-1:1).map(p=>Number(p.Close));
-    }
-    if(prices.length<20) return null;
-    const ma20=prices.slice(-20).reduce((s,v)=>s+v,0)/20;
-    const price=prices[prices.length-1];
-    const dist=(price-ma20)/ma20*100;
-    return {price,ma20:+ma20.toFixed(2),dist:+dist.toFixed(2)};
-  }catch(e){ return null; }
-}
-
 function renderSatStopLoss(c){
   const sats=c.rows.filter(r=>r.track==='satellite');
-  if(!sats.length) return `<div class="text-center py-8 text-slate-400 text-sm">沒有衛星倉持股。<br>在持股管理中將軌道設為「衛星倉」即可在此監控停損狀態。</div>`;
+  if(!sats.length) return `<p class="text-xs text-slate-400">🛑 衛星倉月線停損：目前沒有衛星倉持股（在「持股」把軌道設為衛星倉即可監控）。</p>`;
   const rows=sats.map(r=>{
     const st=satMAStatus[r.t||r.ticker];
     const sig=st?stopLossLight(st.dist):{light:'⚪',label:'尚未載入',cls:'text-slate-400',signal:'na'};
     const rowBg=sig.signal==='red'?'bg-red-50':sig.signal==='yellow'?'bg-amber-50':'';
     return `<tr class="border-b border-slate-100 ${rowBg}">
-      <td class="px-3 py-2 font-mono text-xs">${r.ticker}</td>
-      <td class="px-3 py-2 text-xs">${r.name||'—'}</td>
+      <td class="px-3 py-2 font-mono text-xs">${esc(r.ticker)}</td>
+      <td class="px-3 py-2 text-xs">${esc(r.name||'—')}</td>
       <td class="px-3 py-2 text-right text-xs tabular-nums">${st?st.price.toLocaleString():'—'}</td>
       <td class="px-3 py-2 text-right text-xs tabular-nums">${st?st.ma20.toLocaleString():'—'}</td>
       <td class="px-3 py-2 text-right text-xs tabular-nums ${st?upCls(st.dist):''}">${st?(st.dist>0?'+':'')+st.dist.toFixed(1)+'%':'—'}</td>
@@ -393,15 +372,10 @@ function renderSatStopLoss(c){
   const hasRed=sats.some(r=>{const st=satMAStatus[r.t||r.ticker]; return st&&stopLossLight(st.dist).signal==='red';});
   const loadedCount=sats.filter(r=>satMAStatus[r.t||r.ticker]).length;
   return `<div class="space-y-3">
-    <div class="flex items-center justify-between">
-      <div class="flex items-center gap-2"><span class="text-sm font-bold text-slate-700">🛑 衛星倉月線停損監控</span>${srcBadge('data')}</div>
-      <button onclick="loadSatMA()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg">🔄 載入月線數據</button>
-    </div>
+    <div class="flex items-center gap-2 flex-wrap"><span class="text-sm font-bold text-slate-700">🛑 衛星倉月線停損</span>${srcBadge('data')}
+      <span class="text-[11px] text-slate-400">${loadedCount?`已載入 ${loadedCount}/${sats.length} 檔`:'按上方「執行健診」後顯示'}</span></div>
     ${hasRed?`<div class="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700 font-bold">⚠️ 有衛星股已跌破月線停損點，依衛星倉紀律應分批出場！</div>`:''}
-    <div class="bg-blue-50 border border-blue-100 rounded-xl p-3 text-xs text-slate-600">
-      <b>月線停損規則：</b>現價跌破 20日均線 → 🔴 破線停損；位於月線 ±3% 以內 → 🟡 警戒；高於月線 +3% → 🟢 安全<br>
-      <span class="text-slate-400">已載入 ${loadedCount}/${sats.length} 檔｜${srcBadge('framework')} 規則由雙軌制框架自動計算</span>
-    </div>
+    <p class="text-[11px] text-slate-500">規則：跌破 20 日均線 🔴 停損 ｜ 月線 ±3% 內 🟡 警戒 ｜ 高於 +3% 🟢 安全</p>
     <div class="overflow-x-auto ns">
       <table class="w-full text-xs">
         <thead><tr class="text-slate-400 border-b border-slate-200">
@@ -412,23 +386,7 @@ function renderSatStopLoss(c){
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <p class="text-[11px] text-slate-400">月線 = 近20個交易日收盤均價。數據來源：FinMind 日收盤。⚠️ 僅供紀律參考，非投資建議。</p>
   </div>`;
-}
-
-async function loadSatMA(){
-  const c=pfCompute();
-  const sats=c.rows.filter(r=>r.track==='satellite'&&r.ticker);
-  if(!sats.length){ toast('沒有衛星倉持股','warn'); return; }
-  const btn=document.querySelector('button[onclick="loadSatMA()"]');
-  if(btn){ btn.disabled=true; btn.textContent='⏳ 載入中...'; }
-  await Promise.all(sats.map(async r=>{
-    const t=pfNorm(r.ticker);
-    const res=await fetchSatMA20(t);
-    if(res) satMAStatus[t]=res;
-  }));
-  if(btn){ btn.disabled=false; btn.textContent='🔄 載入月線數據'; }
-  renderPortfolio();
 }
 
 // ─── 市場溫度計 ──────────────────────────────────────────
@@ -501,7 +459,7 @@ function calcMktTemp(ind){
 
 async function fetchAndRenderMarketTemp(){
   const el=document.getElementById('mktTempSection'); if(!el) return;
-  el.innerHTML=`<div class="text-center py-6"><p class="text-xs text-slate-400">⏳ 正在抓取市場溫度指標（0050.TW / 2330.TW）...</p></div>`;
+  el.innerHTML=`<p class="text-xs text-slate-400">⏳ 正在計算台股溫度（0050 / 2330 日收盤）…</p>`;
   try{
     const ind=await fetchMarketIndicators();
     mktTempData=ind;
@@ -514,7 +472,7 @@ async function fetchAndRenderMarketTemp(){
       <span class="text-[10px] ${f.tone==='bad'?'text-red-400':f.tone==='good'?'text-emerald-400':'text-amber-400'}">${f.tone==='bad'?'⚠️ 過熱':f.tone==='good'?'✅ 偏低':'⏸ 中性'}</span>
     </div>`).join('');
     el.innerHTML=`
-      <div class="flex items-center gap-2 mb-1"><span class="text-sm font-bold text-slate-700">🌡️ 市場溫度計</span>${srcBadge('data')}</div>
+      <div class="flex items-center gap-2"><span class="text-sm font-bold text-slate-700">🌡️ 台股溫度計</span>${srcBadge('data')}</div>
       <div class="bg-white border border-slate-200 rounded-xl p-4">
         <div class="flex items-end gap-4 mb-3">
           <div><p class="text-xs text-slate-400 mb-1">溫度指數</p><p class="text-4xl font-bold tabular-nums text-${tmp.level.color}-600">${tmp.score}</p></div>
@@ -532,10 +490,11 @@ async function fetchAndRenderMarketTemp(){
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${factCards}</div>
       </div>
       <p class="text-[11px] text-slate-400">數據來源：FinMind 日收盤｜0050.TW 作為大盤代理。台積電權重為估計值。⚠️ 僅供參考，不構成投資建議。</p>`;
-    // 同步更新頂部溫度條
+    el.dataset.ready='1';
+    // 同步更新個股頁頂部溫度條
     updateMktTempBar(tmp);
   }catch(e){
-    el.innerHTML=`<div class="text-center py-6 text-red-500 text-xs">市場數據抓取失敗：${e.message}</div>`;
+    el.innerHTML=`<div class="text-center py-6 text-red-500 text-xs">市場數據抓取失敗：${esc(e.message)}</div>`;
   }
 }
 
@@ -550,7 +509,7 @@ function updateMktTempBar(tmp){
 
 // ─── 月度損益表 ──────────────────────────────────────────
 const PL_KEY='kaku_monthly_pl_v1';
-function getPLData(){ try{ return JSON.parse(localStorage.getItem(PL_KEY)||'{}'); }catch(e){ return {}; } }
+function getPLData(){ return lsGet(PL_KEY,{}); }
 function savePLData(d){ try{ localStorage.setItem(PL_KEY,JSON.stringify(d)); }catch(e){} }
 
 function renderMonthlyPL(){
@@ -613,7 +572,7 @@ const SF_DEFAULTS=[
   {name:'紅包',annual:14000},
   {name:'旅遊',annual:12000}
 ];
-function getSFData(){ try{ return JSON.parse(localStorage.getItem(SF_KEY)||'[]'); }catch(e){ return []; } }
+function getSFData(){ return lsGet(SF_KEY,[]).filter(x=>x&&typeof x==='object'); }
 function saveSFData(d){ try{ localStorage.setItem(SF_KEY,JSON.stringify(d)); }catch(e){} }
 
 function renderSinkingFund(){
@@ -628,7 +587,7 @@ function renderSinkingFund(){
     const ok=bal>=target;
     return `<div class="bg-white border ${ok?'border-emerald-200':'border-amber-200'} rounded-xl p-3">
       <div class="flex justify-between mb-1">
-        <span class="text-xs font-bold text-slate-700">${it.name}</span>
+        <span class="text-xs font-bold text-slate-700">${esc(it.name)}</span>
         <span class="text-[10px] text-slate-400">年度目標 NT$${Number(it.annual).toLocaleString()}</span>
       </div>
       <div class="w-full bg-slate-100 rounded-full h-2 mb-2 overflow-hidden">
@@ -663,13 +622,13 @@ function sfUpdate(idx, val){
 
 // ─── 決策回測追蹤 ────────────────────────────────────────
 const DL_KEY='kaku_decision_log_v1';
-function getDecisionLogs(){ try{ return JSON.parse(localStorage.getItem(DL_KEY)||'[]'); }catch(e){ return []; } }
+function getDecisionLogs(){ return lsGet(DL_KEY,[]).filter(l=>l&&typeof l==='object'&&typeof l.date==='string'&&typeof l.ticker==='string'); }
 function logDecision(ticker, data){
   if(!data||!data.act) return;
   const logs=getDecisionLogs();
   const today=new Date().toISOString().slice(0,10);
   const entry={
-    date:today, ticker:ticker.toUpperCase(),
+    date:today, ticker:pfNorm(ticker),
     name:data.co||(data.real&&data.real.name)||ticker,
     signal:data.act, signalZ:data.actz,
     price:(data.real&&data.real.price)||null,
@@ -722,16 +681,16 @@ function renderDecisionLogWithPrices(logs, latest){
     const now=latest[l.ticker];
     const ret=(now&&now.price&&l.price)?+((now.price-l.price)/l.price*100).toFixed(1):null;
     const retCls=ret!=null?(ret>0?'text-rose-600':ret<0?'text-emerald-600':'text-slate-500'):'text-slate-400';
-    const sig=sigCfg[l.signal]||{bg:'bg-slate-50 text-slate-600',label:l.signalZ||l.signal};
+    const sig=sigCfg[l.signal]||{bg:'bg-slate-50 text-slate-600',label:esc(l.signalZ||l.signal)};
     return `<tr class="border-b border-slate-100 hover:bg-slate-50">
-      <td class="px-2 py-2 text-xs text-slate-400">${l.date}</td>
-      <td class="px-2 py-2 font-mono text-xs">${l.ticker}</td>
-      <td class="px-2 py-2 text-xs text-slate-600 max-w-20 truncate">${l.name||'—'}</td>
+      <td class="px-2 py-2 text-xs text-slate-400">${esc(l.date)}</td>
+      <td class="px-2 py-2 font-mono text-xs">${esc(l.ticker)}</td>
+      <td class="px-2 py-2 text-xs text-slate-600 max-w-20 truncate">${esc(l.name||'—')}</td>
       <td class="px-2 py-2"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${sig.bg}">${sig.label}</span></td>
-      <td class="px-2 py-2 text-right text-xs tabular-nums">${l.priceStr||'—'}</td>
+      <td class="px-2 py-2 text-right text-xs tabular-nums">${esc(l.priceStr||'—')}</td>
       <td class="px-2 py-2 text-right text-xs tabular-nums">${now?now.price.toLocaleString():'—'}</td>
       <td class="px-2 py-2 text-right text-xs font-bold tabular-nums ${retCls}">${ret!=null?(ret>0?'+':'')+ret+'%':'—'}</td>
-      <td class="px-2 py-2 text-xs text-slate-400 max-w-24 truncate" title="${l.why||''}">${l.score?l.score+'/100':''}</td>
+      <td class="px-2 py-2 text-xs text-slate-400 max-w-24 truncate" title="${esc(l.why)}">${l.score?esc(l.score)+'/100':''}</td>
     </tr>`;
   }).join('');
   // 統計

@@ -30,49 +30,41 @@ wrangler secret put ANTHROPIC_API_KEY
 # 貼上你的 sk-ant-... key，按 Enter
 ```
 
-### Step 5：修改 index.html
-
-把這兩處的 URL 從 Anthropic 直連改成你的 Worker URL：
-
-**位置 1**（個股 AI 分析，約第 860 行）：
-```js
-// 改前：
-const res = await fetch('https://api.anthropic.com/v1/messages', {
-  headers: { 'x-api-key': apiKey, 'anthropic-dangerous-direct-browser-access': 'true', ... }
-
-// 改後（移除 x-api-key 和 dangerous-direct-browser-access）：
-const res = await fetch('https://financial-dashboard-proxy.你的帳號名.workers.dev/v1/messages', {
-  headers: { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' }
-```
-
-**位置 2**（個人資產 AI 健診，約第 1230 行）：
-同樣替換 URL 並移除 `x-api-key` header。
-
-同時移除側欄的 API Key 輸入欄（index.html 第 53–59 行），因為不再需要。
-
-### Step 6：推送
+### Step 5（建議）：設定存取 token
+Origin 檢查只擋得住瀏覽器；有心人用 curl 偽造 Origin 仍可打你的 Worker。設一組只有你知道的 token：
 ```bash
-bash scripts/validate.sh
-git add index.html
-git commit -m "feat: 改用 Cloudflare Worker 代理，移除前端 API Key"
-git push origin main
+openssl rand -hex 24          # 產生一組隨機字串
+wrangler secret put ACCESS_TOKEN
+# 貼上剛剛的字串
+```
+之後在網站側欄「AI 分析（雲端代理）」欄位貼上同一組 token（只存在你瀏覽器的 localStorage，不會進 git）。
+
+### Step 6：接上前端（自動改 index.html 的 PROXY_URL + CSP connect-src，並 commit/push）
+```bash
+bash scripts/wire-proxy.sh https://financial-dashboard-proxy.你的帳號名.workers.dev
 ```
 
-## 完成後的效果
+### Step 7（強烈建議）：在 Anthropic Console 設定每月花費上限
+即使 Worker 有白名單與限流，花費上限是最後一道保險。
 
-| 改前 | 改後 |
+## Worker 內建的防護（v9.1）
+
+| 防護 | 說明 |
 |---|---|
-| 使用者需要自己填 API Key | 所有人直接用 AI 分析，不需要任何設定 |
-| API Key 在瀏覽器裡 | API Key 在 Cloudflare Worker 環境變數 |
-| 只有填了 key 的人能用 AI | 網站公開，全功能可用 |
+| Origin 白名單 | 只接受 `https://jeremy0819.github.io` |
+| 存取 token（選用） | 設了 `ACCESS_TOKEN` 就必須帶 `x-proxy-token`，固定時間比較 |
+| 請求白名單 | 只放行 `model / max_tokens / system / messages / output_config / fallbacks`；模型限 `claude-sonnet-5-5`、`max_tokens ≤ 8000`、訊息 ≤ 4 則且每則 ≤ 8000 字、body ≤ 32KB；`stream` / `tools` 等一律拒絕 |
+| 限流 | 預設每個 isolate 每 IP 10 分鐘 30 次（軟性）；要全域精準限流可加 `RATE_LIMITER` binding（見 `wrangler.toml` 註解，語法請對照 Cloudflare 官方 Rate Limiting 文件） |
+| 錯誤回應 | 一律帶 CORS + `Cache-Control: no-store` + `nosniff`，不回傳內部細節 |
 
 ## 費用
 
 Cloudflare Worker 免費方案：每天 10 萬次請求，足夠個人使用。  
-Anthropic API 依使用量計費（claude-sonnet 約 $0.003/次分析）。
+Anthropic API 依使用量計費：claude-sonnet-5-5 為 $2 / $10 每百萬 token（輸入/輸出），一次六層分析約 US$0.02–0.05。  
+精選 6 檔股票不會呼叫 AI（直接用策展內容），只有其他代號才會。
 
 ## 安全性說明
 
-- Worker 只允許來自 `https://jeremy0819.github.io` 的請求（CORS 限制）
-- 其他網域無法使用你的 Worker 代理
 - API Key 永遠不會出現在前端程式碼或 git 歷史
+- 瀏覽器端只能從 `https://jeremy0819.github.io` 呼叫；非瀏覽器呼叫請用 `ACCESS_TOKEN` 擋
+- 個人持股只有在你按下「AI 健診」並確認後，才會以摘要形式（名稱、比重、損益%）送到 Anthropic

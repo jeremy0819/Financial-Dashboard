@@ -90,5 +90,42 @@ fi
 echo -n "  免責聲明... "
 grep -rq "不構成.*投資建議\|非投資建議" "$HTML" "$SRC" 2>/dev/null && echo "✅" || echo "⚠️  找不到免責聲明文字"
 
+# 8. 資安檢查（v9.1）
+echo -n "  資安檢查... "
+SEC=()
+# 8a. 不得出現真實 API Key
+grep -rqE "sk-ant-[A-Za-z0-9_-]{20,}" "$HTML" "$SRC" "$ROOT/worker" "$ROOT/scripts" 2>/dev/null && SEC+=("發現疑似 Anthropic API Key")
+# 8b. CSP 必須存在且含 object-src 'none'
+grep -q "Content-Security-Policy" "$HTML" || SEC+=("缺少 CSP")
+grep -q "object-src 'none'" "$HTML" || SEC+=("CSP 缺 object-src 'none'")
+# 8c. jsDelivr 腳本必須鎖定版本 + integrity
+python3 - "$HTML" <<'PY' || SEC+=("jsDelivr 腳本未鎖版本或缺 integrity")
+import re, sys
+html = open(sys.argv[1], encoding='utf-8').read()
+bad = [t for t in re.findall(r'<script[^>]+cdn\.jsdelivr\.net[^>]*>', html)
+       if 'integrity=' not in t or not re.search(r'@\d+\.\d+\.\d+/', t)]
+sys.exit(1 if bad else 0)
+PY
+# 8d. target=_blank 必須有 rel=noopener
+python3 - "$HTML" "$SRC" <<'PY' || SEC+=("target=_blank 缺 rel=noopener")
+import re, sys, glob
+files = [sys.argv[1]] + glob.glob(sys.argv[2] + '/*.js')
+bad = [f for f in files for tag in re.findall(r'<a [^>]*target="_blank"[^>]*>', open(f, encoding='utf-8').read()) if 'noopener' not in tag]
+sys.exit(1 if bad else 0)
+PY
+# 8e. 跳脫函式存在；新 API 版本不接受 temperature 等取樣參數
+grep -q "function esc(" "$SRC/core.js" || SEC+=("core.js 缺 esc()")
+grep -rqE "temperature *:" "$SRC" && SEC+=("src/ 仍送 temperature（API 2026-10-21 會 400）")
+# 8f. localStorage JSON 讀取必須走 lsGet()（core.js 內的 lsGet 本身除外）
+RAW_READS=$(grep -n "JSON.parse(localStorage" "$SRC"/*.js | grep -v "src/core.js" || true)
+[[ -z "$RAW_READS" ]] || SEC+=("有 localStorage 讀取未經 lsGet()")
+if [[ ${#SEC[@]} -eq 0 ]]; then
+  echo "✅"
+else
+  echo "❌"
+  for s in "${SEC[@]}"; do echo "     - $s"; done
+  exit 1
+fi
+
 echo ""
 echo "✅ 驗證完成"

@@ -4,3 +4,17 @@ compatibility_date = "2024-01-01"
 
 # 部署後的 URL 會是：
 # https://financial-dashboard-proxy.YOUR_SUBDOMAIN.workers.dev
+
+# ── Secrets（不要寫在這個檔案裡）────────────────────────
+#   wrangler secret put ANTHROPIC_API_KEY   # 必要
+#   wrangler secret put ACCESS_TOKEN        # 建議：前端側欄填同一組 token
+
+# ── 選用：全域限流 binding（Worker 程式碼使用名稱 RATE_LIMITER）──
+# 沒設定時，Worker 會退回「每個 isolate 每 IP 10 分鐘 30 次」的軟性限流。
+# ⚠️ 下方語法未在本專案驗證過，部署前請對照 Cloudflare 官方 Workers Rate Limiting 文件：
+# [[ratelimits]]
+# name = "RATE_LIMITER"
+# namespace_id = "1001"
+#   [ratelimits.simple]
+#   limit = 20
+#   period = 60

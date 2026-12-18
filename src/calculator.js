@@ -8,11 +8,6 @@ let calcChartCompound=null, calcChartDCA=null;
 function renderCalc(){
   const el=document.getElementById('calcPanel'); if(!el) return;
   el.innerHTML=`<div class="max-w-4xl mx-auto space-y-4 fade-in">
-    <div class="flex items-center gap-3 flex-wrap">
-      <p class="text-base font-bold text-slate-800">🧮 投資計算器</p>
-      <span class="text-xs text-slate-400">複利・定存・定期定額三合一試算工具</span>
-    </div>
-
     <!-- 複利試算 -->
     <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
       <p class="text-sm font-bold text-slate-700 mb-3">📈 複利試算（一次性投入）</p>

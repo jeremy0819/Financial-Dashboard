@@ -4,7 +4,8 @@
 // ─────────────────────────────────────────────────────────
 
 const ALERT_KEY='kaku_alerts_v1';
-function getAlerts(){ try{ return JSON.parse(localStorage.getItem(ALERT_KEY)||'[]'); }catch(e){ return []; } }
+function getAlerts(){ return lsGet(ALERT_KEY,[]).filter(a=>a&&typeof a==='object'&&a.ticker&&Number.isFinite(+a.targetPrice))
+  .map(a=>({...a,ticker:pfNorm(a.ticker),type:a.type==='below'?'below':'above',targetPrice:+a.targetPrice})); }
 function saveAlerts(a){ try{ localStorage.setItem(ALERT_KEY,JSON.stringify(a)); }catch(e){} }
 
 function alertRequestPermission(){
@@ -48,9 +49,9 @@ function renderAlerts(){
   </div>`:'';
   const rows=alerts.map((a,i)=>`<div class="flex items-center gap-2 py-1.5 border-b border-slate-100 last:border-0 text-xs">
     <input type="checkbox" ${a.enabled?'checked':''} onchange="alertToggle(${i},this.checked)" class="rounded">
-    <span class="font-mono font-bold text-slate-700 w-20">${a.ticker}</span>
+    <span class="font-mono font-bold text-slate-700 w-20">${esc(a.ticker)}</span>
     <span class="text-slate-500">${a.type==='above'?'突破':'跌破'}</span>
-    <span class="font-bold tabular-nums text-slate-800">${a.targetPrice}</span>
+    <span class="font-bold tabular-nums text-slate-800">${esc(a.targetPrice)}</span>
     <span class="ml-auto"><button onclick="alertDel(${i})" class="text-slate-300 hover:text-red-500">✕</button></span>
   </div>`).join('');
   return `<div class="space-y-3">
@@ -70,10 +71,10 @@ function renderAlerts(){
 }
 
 function alertAdd(){
-  const ticker=(document.getElementById('alertTicker').value||'').trim().toUpperCase();
-  const type=document.getElementById('alertType').value;
+  const ticker=pfNorm(document.getElementById('alertTicker').value);
+  const type=document.getElementById('alertType').value==='below'?'below':'above';
   const price=parseFloat(document.getElementById('alertPrice').value);
-  if(!ticker||isNaN(price)){ toast('請填入代號與目標價','warn'); return; }
+  if(!ticker||!Number.isFinite(price)||price<=0){ toast('請填入代號與目標價','warn'); return; }
   const all=getAlerts();
   all.push({id:Date.now(),ticker,type,targetPrice:price,enabled:true,lastFired:null});
   saveAlerts(all);
