@@ -3,14 +3,8 @@
 // 依賴：全域 HTML 元素、TRACKS/TABS 常數（定義於 index.html）
 // ─────────────────────────────────────────────────────────
 
-// ─── CLOCK ───────────────────────────────────────────────
 function pad(n){return String(n).padStart(2,'0')}
-function tick(){
-  const d=new Date();
-  document.getElementById('cDate').textContent=`${d.getFullYear()}/${pad(d.getMonth()+1)}/${pad(d.getDate())}`;
-  document.getElementById('cTime').textContent=`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-setInterval(tick,1000); tick();
+function todayStr(){ const d=new Date(); return `${d.getFullYear()}/${pad(d.getMonth()+1)}/${pad(d.getDate())}`; }
 
 // ─── TOAST 輕量通知（取代 alert）─────────────────────────
 function toast(msg,type='info'){
@@ -210,7 +204,32 @@ function toggleDark(){
   toast(isDark?'🌙 暗黑模式已開啟':'☀️ 已切換回亮色模式','info');
 }
 function goalSave(v){ try{ localStorage.setItem(GOAL_KEY,v); }catch(e){ toast('儲存空間不足，目標設定未存入','warn'); } }
-function uiSave(){ try{ localStorage.setItem(UI_KEY,JSON.stringify({mode:appMode,ticker:document.getElementById('inp').value})); }catch(e){} }
+// 合併寫入（保留 cmpA/cmpB/recent 等其他欄位）
+function uiSave(patch){
+  try{ const u=lsGet(UI_KEY,{}); Object.assign(u,{mode:appMode,ticker:document.getElementById('inp').value},patch||{});
+    localStorage.setItem(UI_KEY,JSON.stringify(u)); }catch(e){}
+}
+function toggleGoal(force){
+  const w=document.getElementById('goalWrap'); if(!w) return;
+  const show=force===undefined?w.classList.contains('hidden'):force;
+  w.classList.toggle('hidden',!show);
+  document.getElementById('goalBtn').classList.toggle('bg-amber-100',show||!!document.getElementById('goalInp').value.trim()); // 有寫目標就亮起
+  if(show) document.getElementById('goalInp').focus();
+}
+// ─── 快速選股 / 最近查詢 chip ─────────────────────────────
+function addRecent(t){
+  t=pfNorm(t); if(!t) return;
+  const r=(lsGet(UI_KEY,{}).recent||[]).filter(x=>typeof x==='string'&&x!==t);
+  uiSave({recent:[t,...r].slice(0,6)});
+  renderPicks();
+}
+function renderPicks(){
+  const chip=t=>`<button onclick="quickRun('${esc(t)}')" class="chip"><span class="font-mono">${esc(t.replace(/\.TW$/,''))}</span>${QNAME[t]?' '+esc(QNAME[t]):''}</button>`;
+  const qp=document.getElementById('qp'); if(qp) qp.innerHTML=QUICK.map(chip).join('');
+  const rp=document.getElementById('recentPicks'); if(!rp) return;
+  const recent=(lsGet(UI_KEY,{}).recent||[]).map(pfNorm).filter(Boolean);
+  rp.innerHTML=recent.length?`<p class="text-xs text-slate-400 mb-2 text-center">最近查詢</p><div class="flex gap-2 flex-wrap justify-center">${recent.map(chip).join('')}</div>`:'';
+}
 function uiRestore(){
   try{
     if(localStorage.getItem(DARK_KEY)==='1') document.documentElement.classList.add('dark');
@@ -218,8 +237,9 @@ function uiRestore(){
     if(u.ticker) document.getElementById('inp').value=pfNorm(u.ticker);
     const savedGoal=lsGetStr(GOAL_KEY);
     const goalEl=document.getElementById('goalInp'); if(goalEl) goalEl.value=savedGoal;
-    if(['portfolio','calc','networth','market','compare'].includes(u.mode)) setMode(u.mode);
-  }catch(e){}
+    toggleGoal(false);
+    setMode(['portfolio','calc','networth','market','compare'].includes(u.mode)?u.mode:'stock');
+  }catch(e){ setMode('stock'); }
 }
 
 // ─── QUICK RUN ───────────────────────────────────────────
@@ -245,53 +265,42 @@ function pfSave(){ try{ localStorage.setItem(PF_KEY,JSON.stringify(PF)); }catch(
 function pfNorm(t){ t=String(t||'').trim().toUpperCase().replace(/[^A-Z0-9.\-^]/g,'').slice(0,15); if(/^\d{4,6}[A-Z]?$/.test(t)) t+='.TW'; return t; }
 
 // ─── SET MODE ────────────────────────────────────────────
+// 6 個內部模式歸成 4 大分類；同分類的模式在標題列用切換鈕互換
+const NAV_GROUP={stock:'stock',compare:'stock',portfolio:'assets',networth:'assets',market:'market',calc:'calc'};
+const SUB_NAV={stock:[['stock','個股分析'],['compare','雙股比較']],assets:[['portfolio','我的持股'],['networth','淨資產']]};
+const MODE_HEAD={
+  stock:['📈 個股分析','輸入代號，六個面向一次看完'],
+  compare:['⚖️ 雙股比較','並排雷達圖 · 估值與關鍵指標對比'],
+  portfolio:['💼 我的持股','核心-衛星雙軌制 ｜ 資料只存本機'],
+  networth:['💰 淨資產','每月快照 · 趨勢 · 配置健診 ｜ 資料只存本機'],
+  market:['🌍 市場','台股溫度計 · 匯率 · 加密貨幣'],
+  calc:['🧮 試算','複利 · 定期定額 · 72 法則 · 台灣定存'],
+};
+const PANEL_OF={portfolio:'portfolio',calc:'calcPanel',networth:'networthPanel',market:'marketPanel',compare:'comparePanel'};
 function setMode(m){
+  if(!MODE_HEAD[m]) m='stock';
   if(appMode==='market'&&m!=='market'&&mktTimerId){ clearInterval(mktTimerId); mktTimerId=null; }
   appMode=m;
   uiSave();
-  const mBtns={stock:'modeStock',portfolio:'modePortfolio',calc:'modeCalc',networth:'modeNetworth',market:'modeMarket',compare:'modeCompare'};
-  Object.entries(mBtns).forEach(([k,id])=>{
-    const el=document.getElementById(id); if(!el) return;
-    el.className='text-xs font-bold py-1.5 rounded-md transition-colors '+(k===m?'bg-blue-600 text-white':'text-slate-400 hover:text-white');
-  });
-  const allPanels=['portfolio','calcPanel','networthPanel','marketPanel','comparePanel'];
-  allPanels.forEach(id=>document.getElementById(id).classList.add('hidden'));
-  document.getElementById('stockControls').classList.toggle('hidden', m!=='stock');
-  if(m==='stock'){
-    document.getElementById('welcome').classList.toggle('hidden', !!curData);
-    document.getElementById('results').classList.toggle('hidden', !curData);
-    document.getElementById('results').classList.toggle('flex', !!curData);
-    if(!curData){ document.getElementById('hTitle').textContent=`🏗️ AI 股票財務健檢系統 ${VERSION}`; document.getElementById('hSub').textContent='輸入股票代號，抓取日收盤財報 + 六層次深度分析'; }
-  } else {
-    document.getElementById('welcome').classList.add('hidden');
-    document.getElementById('results').classList.add('hidden'); document.getElementById('results').classList.remove('flex');
-    if(m==='portfolio'){
-      document.getElementById('portfolio').classList.remove('hidden');
-      document.getElementById('hTitle').textContent='📁 個人資產分析 · 核心-衛星雙軌制';
-      document.getElementById('hSub').textContent='資料只存本機瀏覽器 ｜ 報價來源 FinMind 日收盤';
-      renderPortfolio();
-    } else if(m==='calc'){
-      document.getElementById('calcPanel').classList.remove('hidden');
-      document.getElementById('hTitle').textContent='🧮 投資計算器';
-      document.getElementById('hSub').textContent='複利試算・定存試算・定期定額試算';
-      renderCalc();
-    } else if(m==='networth'){
-      document.getElementById('networthPanel').classList.remove('hidden');
-      document.getElementById('hTitle').textContent='💰 淨資產追蹤';
-      document.getElementById('hSub').textContent='每月快照 · 趨勢圖 · 配置健診 ｜ 資料只存本機';
-      renderNetworth();
-    } else if(m==='market'){
-      document.getElementById('marketPanel').classList.remove('hidden');
-      document.getElementById('hTitle').textContent='🌍 市場快報';
-      document.getElementById('hSub').textContent='即時加密貨幣 · 外匯匯率 · 市場情緒';
-      renderMarket();
-    } else if(m==='compare'){
-      document.getElementById('comparePanel').classList.remove('hidden');
-      document.getElementById('hTitle').textContent='⚖️ 比較分析';
-      document.getElementById('hSub').textContent='並排雷達圖 · 估值對比 · 指標差異';
-      renderComparePanel();
-    }
-  }
+  const grp=NAV_GROUP[m];
+  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===grp));
+  const sub=document.getElementById('subNav'), subs=SUB_NAV[grp];
+  sub.classList.toggle('hidden',!subs); sub.classList.toggle('flex',!!subs);
+  sub.innerHTML=subs?subs.map(([k,l])=>`<button onclick="setMode('${k}')" class="sub-btn${k===m?' active':''}">${l}</button>`).join(''):'';
+  Object.values(PANEL_OF).forEach(id=>document.getElementById(id).classList.add('hidden'));
+  document.getElementById('stockBar').classList.toggle('hidden', m!=='stock');
+  const showRes=m==='stock'&&!!curData;
+  document.getElementById('welcome').classList.toggle('hidden', m!=='stock'||showRes);
+  document.getElementById('results').classList.toggle('hidden', !showRes);
+  document.getElementById('results').classList.toggle('flex', showRes);
+  if(showRes) renderResultsHead();
+  else { document.getElementById('hTitle').textContent=MODE_HEAD[m][0]; document.getElementById('hSub').textContent=MODE_HEAD[m][1]; }
+  if(PANEL_OF[m]) document.getElementById(PANEL_OF[m]).classList.remove('hidden');
+  if(m==='portfolio') renderPortfolio();
+  else if(m==='calc') renderCalc();
+  else if(m==='networth') renderNetworth();
+  else if(m==='market') renderMarket();
+  else if(m==='compare') renderComparePanel();
   toggleSidebar(false);
 }
 

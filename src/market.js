@@ -33,13 +33,15 @@ async function fetchMktData(){
 async function renderMarket(){
   if(mktTimerId){ clearInterval(mktTimerId); mktTimerId=null; }
   const panel=document.getElementById('marketPanel');
-  panel.innerHTML=`<div class="max-w-4xl mx-auto space-y-4 fade-in">
-    <div class="flex items-center justify-between flex-wrap gap-2">
-      <div><p class="text-lg font-bold text-slate-700">🌍 市場快報</p>
-        <p class="text-xs text-slate-400 mt-0.5">即時加密報價 · 外匯匯率 · 市場情緒</p></div>
-      <div class="flex items-center gap-3">
-        <span class="text-[10px] text-slate-400">⏱ <span id="mktCountdown" class="font-mono font-bold text-slate-500">60s</span> 後自動刷新</span>
-        <button onclick="mktCache=null;renderMarket()" class="text-xs px-3 py-1.5 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-colors font-bold">🔄 立即刷新</button>
+  const keepTemp=document.getElementById('mktTempSection'); // 60 秒刷新時保留台股溫度計，不重抓
+  const tempHTML=keepTemp&&keepTemp.dataset.ready?keepTemp.outerHTML:`<div id="mktTempSection" class="space-y-3"><p class="text-xs text-slate-400">⏳ 正在計算台股溫度…</p></div>`;
+  panel.innerHTML=`<div class="max-w-4xl mx-auto space-y-5 fade-in">
+    ${tempHTML}
+    <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
+      <p class="text-sm font-bold text-slate-700">💱 匯率 · 加密貨幣</p>
+      <div class="flex items-center gap-2">
+        <span class="text-[10px] text-slate-400"><span id="mktCountdown" class="font-mono">60s</span> 後自動更新</span>
+        <button onclick="mktCache=null;renderMarket()" class="text-xs px-2.5 py-1 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-colors font-bold">🔄</button>
       </div>
     </div>
     <div id="mktBody" class="space-y-4">
@@ -49,6 +51,7 @@ async function renderMarket(){
     </div>
   </div>`;
 
+  if(!(keepTemp&&keepTemp.dataset.ready)) fetchAndRenderMarketTemp();
   const data=await fetchMktData();
   const mktBody=document.getElementById('mktBody'); if(!mktBody) return;
 
@@ -69,7 +72,7 @@ async function renderMarket(){
   const fgIcon=fgVal<20?'😱':fgVal<40?'😨':fgVal<60?'😐':fgVal<80?'😊':'🤑';
   const fgColor=fgVal<25?'red':fgVal<45?'orange':fgVal<55?'yellow':fgVal<75?'green':'emerald';
 
-  const chgCls=v=>v>0?'text-emerald-600 bg-emerald-50':v<0?'text-red-500 bg-red-50':'text-slate-400 bg-slate-50';
+  const chgCls=v=>v>0?'text-rose-600 bg-rose-50':v<0?'text-emerald-600 bg-emerald-50':'text-slate-400 bg-slate-50'; // 台股慣例：紅漲綠跌
   const chgStr=v=>v!=null?(v>0?'▲ +':'▼ ')+Math.abs(v).toFixed(2)+'%':'—';
 
   const cryptoCards=[
@@ -97,41 +100,17 @@ async function renderMarket(){
   </div>`).join('');
 
   mktBody.innerHTML=`
-    <div>
-      <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">加密貨幣 · 24h</p>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">${cryptoCards}</div>
-    </div>
-    <div>
-      <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">外匯匯率（美元基準）</p>
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${fxCards}</div>
-    </div>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="bg-white border border-slate-200 rounded-xl p-4">
-        <p class="text-xs font-bold text-slate-600 mb-3">😨 加密貨幣恐懼貪婪指數</p>
-        <div class="flex items-center gap-4 mb-3">
-          <span class="text-4xl">${fgIcon}</span>
-          <div>
-            <p class="text-3xl font-bold tabular-nums text-${fgColor}-600">${fgVal}</p>
-            <p class="text-xs text-slate-500">${esc(fgLabel)}</p>
-          </div>
-          <div class="ml-auto text-[10px] text-slate-400 text-right leading-5">
-            <p>0 = 極度恐慌</p><p>50 = 中性</p><p>100 = 極度貪婪</p>
-          </div>
-        </div>
-        <div class="w-full h-3 rounded-full overflow-hidden bg-gradient-to-r from-red-500 via-yellow-400 to-green-500 relative">
-          <div class="absolute top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-2 border-slate-600 rounded-full shadow" style="left:calc(${fgVal}% - 6px)"></div>
-        </div>
-        <div class="flex justify-between text-[10px] text-slate-400 mt-1"><span>恐慌</span><span>貪婪</span></div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${fxCards}</div>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">${cryptoCards}</div>
+    <div class="bg-white border border-slate-200 rounded-xl p-4">
+      <div class="flex items-center gap-3 mb-2">
+        <span class="text-3xl">${fgIcon}</span>
+        <div><p class="text-xs text-slate-500">加密恐懼貪婪指數</p>
+          <p class="text-xl font-bold tabular-nums text-${fgColor}-600">${fgVal} <span class="text-xs font-medium text-slate-500">${esc(fgLabel)}</span></p></div>
+        <p class="ml-auto text-[10px] text-slate-400 text-right">0 極度恐慌<br>100 極度貪婪</p>
       </div>
-      <div class="bg-white border border-slate-200 rounded-xl p-4">
-        <p class="text-xs font-bold text-slate-600 mb-3">📰 H2 2026 市場觀察</p>
-        <div class="space-y-2 text-xs">
-          <div class="flex gap-2 items-start"><span class="text-sm">🔵</span><span class="text-slate-500">Fed 降息週期中，美股成長股、科技股持續受惠</span></div>
-          <div class="flex gap-2 items-start"><span class="text-sm">🟡</span><span class="text-slate-500">台股 AI 供應鏈估值偏高，注意 Q3 財報季波動</span></div>
-          <div class="flex gap-2 items-start"><span class="text-sm">🟢</span><span class="text-slate-500">ETH 機構化加速（ETF 核准後），配置 5–7% 合理</span></div>
-          <div class="flex gap-2 items-start"><span class="text-sm">🔴</span><span class="text-slate-500">台海地緣風險持續存在，為台股最大尾部風險</span></div>
-          <div class="flex gap-2 items-start"><span class="text-sm">⚡</span><span class="text-slate-500">美元走弱趨勢下，持有 USD 資產需注意匯兌損失</span></div>
-        </div>
+      <div class="w-full h-2.5 rounded-full overflow-hidden bg-gradient-to-r from-red-500 via-yellow-400 to-green-500 relative">
+        <div class="absolute top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-2 border-slate-600 rounded-full shadow" style="left:calc(${fgVal}% - 6px)"></div>
       </div>
     </div>
     <p class="text-[11px] text-slate-400 text-center">數據來源：CoinGecko · Open Exchange Rates · Alternative.me ｜ 更新：<span id="mktFetchTime">${new Date().toLocaleTimeString('zh-TW')}</span> ⚠️ 僅供參考，非投資建議</p>`;

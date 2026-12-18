@@ -127,13 +127,9 @@ function renderNetworth(){
   }).join('');
 
   panel.innerHTML=`<div class="max-w-4xl mx-auto space-y-4 fade-in">
-    <div class="flex items-center justify-between flex-wrap gap-2">
+    <div class="flex items-end justify-between flex-wrap gap-2">
       <div>
-        <p class="text-lg font-bold text-slate-700">💰 淨資產追蹤</p>
-        <p class="text-xs text-slate-400 mt-0.5">每月一次快照，長期追蹤財富曲線 ｜ 資料只存本機</p>
-      </div>
-      <div class="text-right">
-        <p class="text-[10px] text-slate-400 uppercase tracking-wide">${ym} 淨資產</p>
+        <p class="text-[11px] text-slate-400">${ym} 淨資產（每月填一次即可）</p>
         <p id="nw_total" class="text-2xl font-bold text-blue-700 tabular-nums">NT$${Math.round(nw).toLocaleString()}</p>
         ${momChange!==null?'<p class="text-xs '+(momChange>=0?'text-emerald-600':'text-red-500')+' tabular-nums font-bold">'+(momChange>=0?'▲':'▼')+' NT$'+Math.abs(Math.round(momChange)).toLocaleString()+' MoM '+(momPct!==null?'('+(momPct>=0?'+':'')+momPct.toFixed(1)+'%)':'')+'</p>':''}
         ${(()=>{const fields=['cash','bank','twStock','usStock','crypto','realEstate','other','debt'];const filled=fields.filter(f=>snap[f]&&Number(snap[f])>0).length;const pctFill=Math.round(filled/fields.length*100);const cls=pctFill>=75?'text-emerald-600':pctFill>=50?'text-amber-600':'text-red-500';return '<p class="text-[10px] mt-1 '+cls+' font-bold">📋 快照完整度 '+filled+'/'+fields.length+' ('+pctFill+'%)</p>';})()}

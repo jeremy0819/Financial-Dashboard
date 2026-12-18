@@ -4,7 +4,7 @@
 
 GitHub Pages 靜態網站，個人自用投資工具。  
 輸入台股/美股代號 → 抓 FinMind 日收盤 → 六層次分析報告 + 個人資產分析 + 投資計算器。  
-目前版本：**v9.1**
+目前版本：**v9.2**
 
 Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 
@@ -15,7 +15,7 @@ Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 ```
 index.html              殼（HTML + CSS + CSP + DB + 全域常數）
 src/
-  core.js               核心工具 + 資安工具（esc, cleanDeep, lsGet, pfNorm, callClaude, 備份還原, toast, setMode, uiSave/Restore）
+  core.js               核心工具 + 資安工具（esc, cleanDeep, lsGet, pfNorm, callClaude, 備份還原, toast）+ 導覽（setMode, NAV_GROUP/SUB_NAV/MODE_HEAD, 最近查詢, uiSave/Restore）
   analysis.js           fmGet（快取+合併+限流提示）+ 六層次分析 + callAI/sanitizeAI
   portfolio.js          個人資產（renderPortfolio, pfCompute, P&L, 沉沒基金, 決策紀錄）
   frameworks.js         機構級分析框架引擎（THRESHOLDS, fwTechnical/Risk/Diversification/Value/GrowthDividend/Sentiment, runInstitutional）
@@ -71,18 +71,25 @@ index.html 設定區的 `const PROXY_URL` 決定 AI 功能如何運作（`MODEL=
 
 ---
 
-## 六種應用模式（前端 UI）
+## 導覽與應用模式（前端 UI，v9.2 簡化版）
 
-側欄的模式按鈕呼叫 `setMode(m)`（`src/core.js`）：
+6 個內部模式收成 **4 個導覽分組**：桌面是左側欄，手機是底部導覽列（`#bottomNav`）＋ ☰ 抽屜（深色模式 / 備份 / 還原 / Worker token）。
+同組的兩個模式用頁首的分段按鈕（`#subNav`）切換。全部經 `setMode(m)`（`src/core.js`），未知模式回退 `stock`。
 
 ```
-stock      📈 個股分析    預設模式：輸入代號 → 六層次分析 Tab
-portfolio  📁 個人資產   持股管理 / 機構健診 / 衛星停損 / 市場溫度 / 月度報表 / 沉沒基金 / 決策追蹤
-calc       🧮 投資計算器  複利/定期定額/72法則/台灣定存四種試算
-networth   💰 淨資產追蹤  每月快照 + 趨勢圖
-market     🌍 市場快報    加密 / 外匯 / 恐懼貪婪（單一來源失敗不影響其他）
-compare    ⚖️ 比較分析    雙股雷達圖 + 指標對比
+分組 data-nav   模式 appMode   畫面
+📈 stock        stock          個股分析：頁首下方搜尋列 #stockBar → 六層次分析 Tab；無結果時顯示歡迎頁（最近查詢 / 熱門標的 / 工具捷徑）
+                compare        雙股比較：雷達圖 + 指標對比
+💼 assets       portfolio      我的持股：4 分頁 → 📊 持股 / 🩺 健診 / 💵 收支 / 📈 決策紀錄
+                networth       淨資產：每月快照 + 趨勢圖
+🌍 market       market         台股溫度計 + 匯率 / 加密 / 恐懼貪婪（單一來源失敗不影響其他）
+🧮 calc         calc           複利 / 定期定額 / 72法則 / 台灣定存
 ```
+
+- 個人資產分頁內容：**持股**＝持股表 + 配置圓餅 + 紀律檢核 + 配置建議 + 價格警報；**健診**＝機構健診 + 衛星停損 + 風險熱力圖（+ AI 健診，僅 Worker 模式）；**收支**＝月度報表 + 沉沒基金；**決策紀錄**
+- 舊分頁名仍可傳給 `pfSwitchTab`（`PF_TAB_ALIAS`：inst/stoploss→health、monthly/sinking→cash、mkttemp→holdings）
+- 新增模式時要同步改 `MODE_HEAD`、`NAV_GROUP`、`PANEL_OF`（必要時 `SUB_NAV`），以及側欄 + 底部導覽的按鈕
+- 介面原則：每頁只有一個標題（在頁首），不重複放標題列；不加人工延遲；靜態「市場觀察」類文字不放（會過時）；漲跌色一律台灣慣例紅漲綠跌（含加密貨幣）
 
 ---
 
@@ -97,7 +104,7 @@ compare    ⚖️ 比較分析    雙股雷達圖 + 指標對比
 
 ## 機構級分析框架（src/frameworks.js）
 
-依「機構級投資分析框架 v1.0」規格實作的規則引擎，UI 在個人資產 →「🏛️ 機構健診」分頁。
+依「機構級投資分析框架 v1.0」規格實作的規則引擎，UI 在 💼 資產 → 我的持股 →「🩺 健診」分頁（衛星停損也在同一頁，執行健診時一併算出 MA20）。
 
 | 框架 | 自動化程度 | 資料源 |
 |---|---|---|
@@ -226,7 +233,7 @@ git push origin main
 - **`'unsafe-inline'`**：因大量 inline `onclick`，script-src 暫時保留；要移除需先把事件改成 `addEventListener`
 - `target="_blank"` 必須加 `rel="noopener noreferrer"`；全站 `referrer: no-referrer`
 - **本機備份**：`exportBackup()` / `importBackup()` 只處理 `backupKeys()` 白名單內的 key，**不含** Worker token；還原前每筆都 parse + `cleanDeep`
-- src 腳本帶 `?v=9.1` cache-busting，改版時一起更新
+- src 腳本帶 `?v=9.2` cache-busting，改版時與 `VERSION` 一起更新
 
 ---
 

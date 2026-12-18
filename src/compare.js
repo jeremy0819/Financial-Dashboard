@@ -10,41 +10,32 @@ function renderComparePanel(){
   const saved=lsGet(UI_KEY,{});
   const defA=pfNorm(saved.cmpA)||'2330.TW', defB=pfNorm(saved.cmpB)||'NVDA';
   panel.innerHTML=`<div class="max-w-5xl mx-auto space-y-4 fade-in">
-    <div>
-      <p class="text-lg font-bold text-slate-700">⚖️ 比較分析</p>
-      <p class="text-xs text-slate-400 mt-0.5">並排雷達圖 · 估值對比 · 六維差異 ｜ 最多同時比較兩檔</p>
+    <div class="bg-white border border-slate-200 rounded-xl p-3 flex gap-2 items-center">
+      <input id="cmpA" value="${esc(defA)}" aria-label="標的 A" onkeydown="if(event.key==='Enter')runCompare()" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400">
+      <span class="text-slate-400 font-bold text-sm">vs</span>
+      <input id="cmpB" value="${esc(defB)}" aria-label="標的 B" onkeydown="if(event.key==='Enter')runCompare()" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400">
+      <button onclick="runCompare()" id="cmpRunBtn" class="shrink-0 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold rounded-lg transition-colors">比較</button>
     </div>
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <p class="text-xs font-bold text-slate-600 mb-3">輸入兩個股票代號</p>
-      <div class="flex gap-2 flex-wrap items-end">
-        <div><label class="text-[10px] text-slate-400 block mb-1">標的 A</label>
-          <input id="cmpA" value="${esc(defA)}" class="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400 w-36"></div>
-        <span class="text-slate-400 font-bold text-lg pb-2">vs</span>
-        <div><label class="text-[10px] text-slate-400 block mb-1">標的 B</label>
-          <input id="cmpB" value="${esc(defB)}" class="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400 w-36"></div>
-        <button onclick="runCompare()" id="cmpRunBtn" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold rounded-lg transition-colors">🔍 開始比較</button>
-      </div>
-    </div>
-    <div id="cmpResult"><p class="text-xs text-slate-400 text-center py-10">👆 輸入兩個代號後點「開始比較」</p></div>
+    <div id="cmpResult"><p class="text-xs text-slate-400 text-center py-10">輸入兩個代號（例：2330 vs NVDA）後按「比較」</p></div>
   </div>`;
 }
 
 async function runCompare(){
   const btn=document.getElementById('cmpRunBtn');
-  if(btn){ btn.disabled=true; btn.textContent='⏳ 抓取中...'; }
+  if(btn){ btn.disabled=true; btn.textContent='⏳'; }
   const tA=pfNorm(document.getElementById('cmpA').value);
   const tB=pfNorm(document.getElementById('cmpB').value);
-  if(!tA||!tB){ toast('請輸入兩個代號','warn'); if(btn){btn.disabled=false;btn.textContent='🔍 開始比較';} return; }
+  if(!tA||!tB){ toast('請輸入兩個代號','warn'); if(btn){btn.disabled=false;btn.textContent='比較';} return; }
   try{ const u=lsGet(UI_KEY,{}); u.cmpA=tA; u.cmpB=tB; localStorage.setItem(UI_KEY,JSON.stringify(u)); }catch(e){}
   document.getElementById('cmpResult').innerHTML='<p class="text-slate-400 text-sm text-center py-12">⏳ 同時抓取兩檔數據中...</p>';
   const [r1,r2]=await Promise.all([cmpFetch(tA),cmpFetch(tB)]);
-  if(btn){ btn.disabled=false; btn.textContent='🔍 開始比較'; }
+  if(btn){ btn.disabled=false; btn.textContent='比較'; }
   displayCompare(tA,r1,tB,r2);
 }
 
 async function cmpFetch(ticker){
   const d=DB[ticker]?JSON.parse(JSON.stringify(DB[ticker])):{co:ticker,score:50,trend:'?',rev:'—',ni:'—',fcf:'—',margin:'—',debt:'—',hsum:'—',pe:'—',ipe:'—',dcf:'—',cur:'—',verd:'?',verdz:'—',vsum:'—',mkt:'—',rate:'—',ai:'—',y5:'—',y10:'—',gsum:'—',bull:[],bear:[],bal:'—',act:'—',actz:'—',st:'—',lt:'—',cat:[],risk:[],why:'—',sc:null};
-  try{ await fetchReal(ticker,d); }catch(e){}
+  try{ d.real=await fetchReal(ticker); if(d.real&&d.real.name&&!DB[ticker]) d.co=d.real.name; }catch(e){} // fetchReal 回傳資料，不會改 d
   return d;
 }
 
@@ -132,7 +123,7 @@ function displayCompare(tA,dA,tB,dB){
     };
     if(cmpChart1) cmpChart1.destroy();
     if(cmpChart2) cmpChart2.destroy();
-    cmpChart1=drawR('cvCmpA',sc,dA.co||tA,'rgba(59,130,246,0.9)');
-    cmpChart2=drawR('cvCmpB',sc2,dB.co||tB,'rgba(124,58,237,0.9)');
+    cmpChart1=drawR('cvCmpA',sc,dA.co||tA,'#3b82f6'); // 用 hex：drawR 會接 '33' 當透明度
+    cmpChart2=drawR('cvCmpB',sc2,dB.co||tB,'#7c3aed');
   },60);
 }

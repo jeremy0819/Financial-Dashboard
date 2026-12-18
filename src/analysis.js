@@ -589,13 +589,20 @@ function renderTabContent(d,i){
   if(i===0) drawRadar(d);
 }
 
-function renderResults(ticker,d){
-  curData=d; curTab=0;
-  const r=d.real;
+let curTicker='';
+// 標題列（從其他模式切回個股時也會呼叫）
+function renderResultsHead(){
+  if(!curData) return;
+  const d=curData, r=d.real;
   const srcTag = d._src==='ai'?'Claude AI':d._src==='db'?'策展資料庫':'自動生成';
   const coName = (r&&r.name)?r.name:d.co;
-  document.getElementById('hTitle').textContent=`📋 ${coName} (${ticker.toUpperCase()}) — 財務健檢報告`;
-  document.getElementById('hSub').textContent=`質化分析：${srcTag}${r?' ｜ 數字：FinMind 日收盤':''}${r&&r.industry?' ｜ '+r.industry:''}`;
+  document.getElementById('hTitle').textContent=`📋 ${coName}（${curTicker}）`;
+  document.getElementById('hSub').textContent=`質化：${srcTag}${r?' ｜ 數字：FinMind 日收盤':''}${r&&r.industry?' ｜ '+r.industry:''}`;
+}
+function renderResults(ticker,d){
+  curData=d; curTab=0; curTicker=pfNorm(ticker);
+  const r=d.real;
+  renderResultsHead();
 
   // 資料新鮮度橫幅
   const fresh=document.getElementById('freshBar');
@@ -704,84 +711,52 @@ function sanitizeAI(o){
   return o;
 }
 
-// ─── TERMINAL ANIMATION ──────────────────────────────────
-function addLine(text,color,delay){
-  setTimeout(()=>{
-    const el=document.createElement('div');
-    el.style.color=color; el.textContent=text;
-    const term=document.getElementById('term');
-    term.appendChild(el); term.scrollTop=term.scrollHeight;
-  },delay);
-}
+// ─── 載入狀態 ─────────────────────────────────────────────
+function setStatus(text){ const t=document.getElementById('term'); if(t) t.textContent=text; } // textContent，安全
 
 // ─── MAIN RUN ────────────────────────────────────────────
+// v9.2：移除刻意等待（原本至少 1.4 秒動畫），資料到就顯示；快取命中瞬間呈現
 async function run(){
   const ticker=pfNorm(document.getElementById('inp').value); // 白名單字元 + 純數字自動補 .TW
-  if(!ticker) return;
+  if(!ticker){ document.getElementById('inp').focus(); return; }
+  if(appMode!=='stock') setMode('stock');
   document.getElementById('inp').value=ticker;
-  uiSave();
-  toggleSidebar(false); // 手機：開始分析即收起側欄
-  const now=new Date();
-  const timeStr=`${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-  const dateStr=document.getElementById('cDate').textContent;
+  addRecent(ticker);
+  toggleSidebar(false);
   const useAI=isAIReady()&&!DB[ticker];   // 有 Worker 代理時，非精選股才呼叫 AI（精選股用策展內容，省成本）
   const cacheKey=`${ticker}|${useAI?'ai':'db'}`;
+  const cached=cache[cacheKey];
+  if(cached&&Date.now()-cached._at<10*60*1000){ finish(ticker,cached); return; } // 10 分鐘內有效
 
-  document.getElementById('term').innerHTML='';
+  setStatus(`正在抓取 ${ticker} 的日收盤與財報數據…`);
   document.getElementById('loader').classList.remove('hidden');
-  document.getElementById('welcome').classList.add('hidden');
-  document.getElementById('results').classList.add('hidden');
-  document.getElementById('results').classList.remove('flex');
   document.getElementById('runBtn').disabled=true;
-
-  [
-    {t:`> [${timeStr}] 初始化分析引擎 ${VERSION}`,c:'#4ade80',d:40},
-    {t:`> [DATE] ${dateStr} ｜ 標的: ${ticker}`,c:'#22d3ee',d:140},
-    {t:`> [FETCH] 連線 FinMind 抓取日收盤財報數據...`,c:'#4ade80',d:260},
-    {t:`> [DB] 載入策展資料庫質化分析...`,c:'#94a3b8',d:420},
-    {t:`> [MODEL] 計算技術均線與估值訊號...`,c:'#60a5fa',d:560},
-    {t:`> [SIGNAL] 彙整即時數據訊號...`,c:'#f472b6',d:680},
-  ].forEach(l=>addLine(l.t,l.c,l.d));
-
   try{
-    if(cache[cacheKey]&&Date.now()-cache[cacheKey]._at<10*60*1000){ // 10 分鐘內有效，避免整天掛著看到舊價
-      addLine(`> [CACHE] 命中快取，直接呈現`,'#86efac',0);
-      const cached=cache[cacheKey];
-      setTimeout(()=>finish(ticker,cached),500);
-      return;
-    }
-    // 1) 抓真實數據（與動畫並行）
-    const realP=fetchReal(ticker);
-    // 2) 取得質化分析
+    const real0=await fetchReal(ticker);
     let narr;
     if(useAI){
-      const real0=await realP;
-      narr=await callAI(ticker,dateStr,real0);
-      narr._src='ai'; narr.real=real0;
+      setStatus('Claude 正在撰寫質化分析…（約 10–30 秒）');
+      narr=await callAI(ticker,todayStr(),real0);
+      narr._src='ai';
     } else {
-      const real0=await realP;
       narr=JSON.parse(JSON.stringify(DB[ticker]||fallback(ticker)));
-      narr._src=DB[ticker]?'db':'gen'; narr.real=real0;
+      narr._src=DB[ticker]?'db':'gen';
     }
+    narr.real=real0;
     // 真實名稱優先（若有抓到價格但 narrative 是 fallback）
     if(narr.real&&narr._src==='gen') narr.co=narr.real.name?narr.real.name:(narr.real.market?`${ticker} (${narr.real.market})`:narr.co);
-    const minWait=new Promise(r=>setTimeout(r,800));
-    await minWait;
     narr._at=Date.now(); cache[cacheKey]=narr;
-    addLine(`> [✓] 分析完成！正在生成報告...`,'#86efac',0);
-    setTimeout(()=>finish(ticker,narr),600);
+    finish(ticker,narr);
   } catch(e){
-    addLine(`> [ERROR] ${e.message}`,'#f87171',0); // addLine 用 textContent，安全
-    setTimeout(()=>{
-      const fb=JSON.parse(JSON.stringify(DB[ticker]||fallback(ticker)));
-      fb._src=DB[ticker]?'db':'gen';
-      finish(ticker,fb);
-    },1200);
+    toast(`分析失敗，改用靜態資料：${e.message||'未知錯誤'}`,'warn'); // toast 用 textContent，安全
+    const fb=JSON.parse(JSON.stringify(DB[ticker]||fallback(ticker)));
+    fb._src=DB[ticker]?'db':'gen';
+    finish(ticker,fb);
   }
 }
 function finish(ticker,data){
   document.getElementById('loader').classList.add('hidden');
   document.getElementById('runBtn').disabled=false;
   renderResults(ticker,data);
-  if(data.act) logDecision(ticker, data); // v7.0 自動記錄決策
+  if(data.act) logDecision(ticker, data); // 自動記錄決策
 }
