@@ -24,101 +24,40 @@ async function fetchMktData(){
     const val=r=>(r.status==='fulfilled'&&r.value&&typeof r.value==='object')?r.value:{};
     const [crypto,fx,fg]=rs.map(val);
     if(rs.every(r=>r.status==='rejected')) return null;
-    if(rs.some(r=>r.status==='rejected')) toast('部分市場數據來源暫時無法連線','warn');
     mktCache={crypto,fx,fg}; mktCacheTs=Date.now();
     return mktCache;
   }catch(e){ return null; }
 }
 
-async function renderMarket(){
+async function renderMarket(force){
   if(mktTimerId){ clearInterval(mktTimerId); mktTimerId=null; }
+  if(force) mktCache=null;
   const panel=document.getElementById('marketPanel');
-  const keepTemp=document.getElementById('mktTempSection'); // 60 秒刷新時保留台股溫度計，不重抓
-  const tempHTML=keepTemp&&keepTemp.dataset.ready?keepTemp.outerHTML:`<div id="mktTempSection" class="space-y-3"><p class="text-xs text-slate-400">⏳ 正在計算台股溫度…</p></div>`;
-  panel.innerHTML=`<div class="max-w-4xl mx-auto space-y-5 fade-in">
-    ${tempHTML}
-    <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
-      <p class="text-sm font-bold text-slate-700">💱 匯率 · 加密貨幣</p>
-      <div class="flex items-center gap-2">
-        <span class="text-[10px] text-slate-400"><span id="mktCountdown" class="font-mono">60s</span> 後自動更新</span>
-        <button onclick="mktCache=null;renderMarket()" class="text-xs px-2.5 py-1 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 transition-colors font-bold">🔄</button>
-      </div>
-    </div>
-    <div id="mktBody" class="space-y-4">
-      <div class="flex items-center justify-center h-40 text-slate-400">
-        <div class="text-center"><p class="text-3xl mb-2">⏳</p><p class="text-sm">載入市場數據中…</p></div>
-      </div>
-    </div>
-  </div>`;
-
-  if(!(keepTemp&&keepTemp.dataset.ready)) fetchAndRenderMarketTemp();
-  const data=await fetchMktData();
-  const mktBody=document.getElementById('mktBody'); if(!mktBody) return;
-
-  if(!data){
-    mktBody.innerHTML=`<div class="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-700">⚠️ 無法連接 API（CoinGecko / Open Exchange Rates / Alternative.me）。請確認網路連線後點「刷新」。</div>`;
-    return;
-  }
-
-  const {crypto,fx,fg}=data;
-  const usdTwd=fx.rates?.TWD||32;
-  const jpyTwd=fx.rates?(fx.rates.TWD/fx.rates.JPY):null;
-  const eurUsd=fx.rates?(1/fx.rates.EUR):null;
-  const btc=crypto.bitcoin||{};
-  const eth=crypto.ethereum||{};
-  const sol=crypto.solana||{};
-  const fgVal=Number(fg.data?.[0]?.value)||50;
-  const fgLabel=fg.data?.[0]?.value_classification||'Neutral';
-  const fgIcon=fgVal<20?'😱':fgVal<40?'😨':fgVal<60?'😐':fgVal<80?'😊':'🤑';
-  const fgColor=fgVal<25?'red':fgVal<45?'orange':fgVal<55?'yellow':fgVal<75?'green':'emerald';
-
-  const chgCls=v=>v>0?'text-rose-600 bg-rose-50':v<0?'text-emerald-600 bg-emerald-50':'text-slate-400 bg-slate-50'; // 台股慣例：紅漲綠跌
-  const chgStr=v=>v!=null?(v>0?'▲ +':'▼ ')+Math.abs(v).toFixed(2)+'%':'—';
-
-  const cryptoCards=[
-    {name:'Bitcoin',sym:'BTC',icon:'₿',twd:btc.twd,usd:btc.usd,chg:btc.twd_24h_change,iconBg:'bg-amber-50 text-amber-600'},
-    {name:'Ethereum',sym:'ETH',icon:'Ξ',twd:eth.twd,usd:eth.usd,chg:eth.twd_24h_change,iconBg:'bg-indigo-50 text-indigo-600'},
-    {name:'Solana',sym:'SOL',icon:'◎',twd:sol.twd,usd:sol.usd,chg:sol.twd_24h_change,iconBg:'bg-purple-50 text-purple-600'},
-  ].map(c=>`<div class="bg-white border border-slate-200 rounded-xl p-4 flex items-center gap-3 transition-shadow hover:shadow-sm">
-    <div class="w-10 h-10 rounded-full flex items-center justify-center text-lg font-bold ${c.iconBg} shrink-0">${c.icon}</div>
-    <div class="flex-1 min-w-0">
-      <p class="text-[10px] text-slate-400">${c.name} <span class="font-mono">${c.sym}</span></p>
-      <p class="text-sm font-bold tabular-nums text-slate-800">NT$${c.twd?Math.round(c.twd).toLocaleString():'—'}</p>
-      <p class="text-[10px] text-slate-400">US$${Number.isFinite(+c.usd)&&+c.usd?(+c.usd).toLocaleString():'—'}</p>
-    </div>
-    <span class="text-xs font-bold px-2 py-1 rounded-lg tabular-nums ${chgCls(c.chg)}">${chgStr(c.chg)}</span>
-  </div>`).join('');
-
-  const fxCards=[
-    {label:'USD / TWD',val:usdTwd,prec:2},
-    {label:'JPY / TWD',val:jpyTwd,prec:4},
-    {label:'EUR / USD',val:eurUsd,prec:4},
-    {label:'CNY / TWD',val:fx.rates?(fx.rates.TWD/fx.rates.CNY):null,prec:2},
-  ].map(r=>`<div class="bg-white border border-slate-200 rounded-xl p-3">
-    <p class="text-[10px] text-slate-400 mb-1">${r.label}</p>
-    <p class="text-sm font-bold tabular-nums text-slate-700">${r.val?r.val.toFixed(r.prec):'—'}</p>
-  </div>`).join('');
-
-  mktBody.innerHTML=`
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${fxCards}</div>
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">${cryptoCards}</div>
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <div class="flex items-center gap-3 mb-2">
-        <span class="text-3xl">${fgIcon}</span>
-        <div><p class="text-xs text-slate-500">加密恐懼貪婪指數</p>
-          <p class="text-xl font-bold tabular-nums text-${fgColor}-600">${fgVal} <span class="text-xs font-medium text-slate-500">${esc(fgLabel)}</span></p></div>
-        <p class="ml-auto text-[10px] text-slate-400 text-right">0 極度恐慌<br>100 極度貪婪</p>
-      </div>
-      <div class="w-full h-2.5 rounded-full overflow-hidden bg-gradient-to-r from-red-500 via-yellow-400 to-green-500 relative">
-        <div class="absolute top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-2 border-slate-600 rounded-full shadow" style="left:calc(${fgVal}% - 6px)"></div>
-      </div>
-    </div>
-    <p class="text-[11px] text-slate-400 text-center">數據來源：CoinGecko · Open Exchange Rates · Alternative.me ｜ 更新：<span id="mktFetchTime">${new Date().toLocaleTimeString('zh-TW')}</span> ⚠️ 僅供參考，非投資建議</p>`;
-  // ── 60 秒自動刷新倒數 ──
-  let mktSec=60;
-  mktTimerId=setInterval(()=>{
-    mktSec--;
-    const cdEl=document.getElementById('mktCountdown'); if(cdEl) cdEl.textContent=mktSec+'s';
-    if(mktSec<=0){ clearInterval(mktTimerId); mktTimerId=null; mktCache=null; renderMarket(); }
-  },1000);
+  if(!document.getElementById('mktTw')) panel.innerHTML=`<div id="mktTw">${card(NO('讀取台股數據'))}</div><div id="mktBody" class="mt-6"></div><p class="foot">台股：FinMind 日收盤。匯率、加密貨幣、情緒：open.er-api.com、CoinGecko、Alternative.me。僅供參考，非投資建議</p>`;
+  const tw=fetchMarketIndicators().then(renderTemp).catch(e=>{ const el=document.getElementById('mktTw'); if(el) el.innerHTML=card(`<p>台股數據沒抓到：${esc(e.message)} <button class="link" onclick="renderMarket(true)">再試一次</button></p>`); });
+  const data=await fetchMktData(); renderIntl(data); await tw;
+  if(appMode==='market'&&!mktTimerId) mktTimerId=setInterval(()=>{ if(document.hidden) return; mktCache=null; fetchMktData().then(renderIntl); },60000); // 只有即時報價每分鐘更新
+}
+function renderTemp(ind){
+  const el=document.getElementById('mktTw'); if(!el) return; const T=calcMktTemp(ind);
+  const st=(l,v,s,c)=>`<div><span>${l}</span><b class="${c||''}">${v}</b><span>${s||'&nbsp;'}</span></div>`;
+  el.innerHTML=`<div class="stats" style="margin:0 0 20px;border-top:0">
+    ${st('加權指數',ind.taiex?ind.taiex.toLocaleString(undefined,{maximumFractionDigits:0}):'—',`<span class="${upCls(ind.taiexPct)}" style="display:inline;font-size:14px">${sgn(ind.taiexChg,0)}　${sgn(ind.taiexPct,2,'%')}</span>`)}
+    ${st('三大法人',sgn(ind.instNet,0,' 億'),'五日合計 '+sgn(ind.instNet5,0,' 億'),upCls(ind.instNet))}
+    ${st('外資',sgn(ind.foreignNet,0,' 億'),ind.instDate?esc(ind.instDate):'',upCls(ind.foreignNet))}
+    ${st('融資 20 日變化',sgn(ind.marginChg20,1,'%'),'上市融資金額')}</div>
+  ${T?card(`<div class="grid gap-6 items-center" style="grid-template-columns:minmax(0,1fr)"><div>${H('台股溫度計',srcBadge('framework',ind.date))}
+    <p style="font-size:44px;font-weight:500;line-height:1.1">${T.score}<span class="text-lg ml-3 font-semibold" style="color:var(--${T.level.v})">${T.level.label}</span></p>
+    <div style="position:relative;height:10px;margin:16px 0 6px;background:linear-gradient(90deg,var(--accent),var(--line-2) 50%,var(--bad))"><i style="position:absolute;top:-5px;height:20px;width:3px;background:var(--ink);left:calc(${T.score}% - 1px)"></i></div>
+    <div class="flex justify-between text-xs c-mute"><span>0 冷</span><span>50</span><span>100 熱</span></div><p class="mt-2">${T.level.advice}</p>${T.factors.length<3?`<p class="text-xs c-warn mt-1">有 ${3-T.factors.length} 項沒抓到，分數只用下面 ${T.factors.length} 項計算。</p>`:''}</div>
+    <table class="tbl">${T.factors.map(f=>`<tr><td>${f.label}</td><td class="n font-semibold">${f.val}</td><td class="n c-mute" style="width:90px">${f.s?sgn(f.s,0)+' 分':'中性'}</td></tr>`).join('')}</table></div>`):''}`;
+}
+function renderIntl(data){
+  const el=document.getElementById('mktBody'); if(!el) return;
+  if(!data){ el.innerHTML=card('<p>匯率與加密貨幣暫時連不上。<button class="link" onclick="renderMarket(true)">再試一次</button></p>'); return; }
+  const {crypto,fx,fg}=data, R=fx.rates||{}, row=(a,b,c)=>`<tr><td>${a}</td><td class="n font-semibold">${b}</td><td class="n" style="width:90px">${c}</td></tr>`.replace(/<td class="n" style="width:90px">undefined<\/td>/,'');
+  const rate=(v,d)=>Number.isFinite(v)?v.toFixed(d):'—', fgv=Number(fg.data?.[0]?.value), zh={'Extreme Fear':'極度恐懼',Fear:'恐懼',Neutral:'中性',Greed:'貪婪','Extreme Greed':'極度貪婪'};
+  el.innerHTML=`<div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+    ${card(H('匯率','<span class="src">每日更新</span>')+`<table class="tbl">${row('美元 / 台幣',rate(R.TWD,2))+row('日圓 / 台幣',rate(R.TWD/R.JPY,4))+row('人民幣 / 台幣',rate(R.TWD/R.CNY,3))+row('歐元 / 美元',rate(1/R.EUR,4))}</table>`)}
+    ${card(H('加密貨幣','<span class="src">24 小時漲跌，每分鐘更新</span>')+`<table class="tbl">${[['比特幣','bitcoin'],['以太幣','ethereum'],['Solana','solana']].map(([n,k])=>{ const c=crypto[k]||{}, ch=+c.twd_24h_change; return row(n+(Number.isFinite(+c.usd)?` <span class="c-mute text-xs">US$${(+c.usd).toLocaleString()}</span>`:''),Number.isFinite(+c.twd)?'NT$'+Math.round(c.twd).toLocaleString():'—',Number.isFinite(ch)?`<span class="${upCls(ch)}">${sgn(ch,2,'%')}</span>`:''); }).join('')}</table>${Number.isFinite(fgv)?`<p class="mt-3">加密恐懼貪婪指數 <b>${fgv}</b>，${esc(zh[fg.data[0].value_classification]||fg.data[0].value_classification||'')}</p>`:''}`)}</div>`;
 }

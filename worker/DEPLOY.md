@@ -37,7 +37,7 @@ openssl rand -hex 24          # 產生一組隨機字串
 wrangler secret put ACCESS_TOKEN
 # 貼上剛剛的字串
 ```
-之後在網站側欄「AI 分析（雲端代理）」欄位貼上同一組 token（只存在你瀏覽器的 localStorage，不會進 git）。
+之後在網站右上角設定選單的「Worker 存取 token」欄位貼上同一組 token（只存在你瀏覽器的 localStorage，不會進 git）。
 
 ### Step 6：接上前端（自動改 index.html 的 PROXY_URL + CSP connect-src，並 commit/push）
 ```bash

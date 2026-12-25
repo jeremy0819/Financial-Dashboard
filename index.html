@@ -3,218 +3,102 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>個人財務 OS v9.2 | 台股・美股分析</title>
-<meta name="description" content="輸入台股/美股代號，抓取 FinMind 日收盤數據，產生六層次深度分析報告。內建核心-衛星雙軌制資產管理與投資計算器。">
-<meta name="theme-color" content="#0f172a">
+<title>個人財務 OS</title>
+<meta name="description" content="個人自用的台股、美股儀表板：3D 持股模型、六層次個股分析、資產紀律檢核與試算。資料只存在你的瀏覽器。">
+<meta name="theme-color" content="#f6f9f9">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data:; connect-src https://api.finmindtrade.com https://api.coingecko.com https://open.er-api.com https://api.alternative.me https://api.anthropic.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 fill=%22%231b5a96%22/><path d=%22M12 4l7 4v8l-7 4-7-4V8zM5 8l7 4 7-4M12 12v8%22 fill=%22none%22 stroke=%22white%22 stroke-width=%221.5%22/></svg>">
 <script src="https://cdn.tailwindcss.com"></script>
+<script src="src/theme.js?v=10.0"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-<style>
-body{font-family:'Noto Sans TC',ui-sans-serif,system-ui,-apple-system,sans-serif}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
-.cur{display:inline-block;width:7px;height:13px;background:#4ade80;animation:blink 1s step-end infinite;vertical-align:middle;margin-left:2px}
-.ns::-webkit-scrollbar{display:none}.ns{-ms-overflow-style:none;scrollbar-width:none}
-@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.fade-in{animation:fadeUp .25s ease-out}
-button{cursor:pointer}
-button:not(:disabled):active{transform:scale(.97)}
-/* ── Dark Mode ─────────────────────────────── */
-html.dark{color-scheme:dark}
-html.dark body,html.dark main{background-color:#0f172a!important;color:#e2e8f0}
-html.dark header{background-color:#1e293b!important;border-color:#334155!important}
-html.dark .bg-white{background-color:#1e293b!important}
-html.dark .bg-slate-100{background-color:#0f172a!important}
-html.dark .bg-slate-50{background-color:#293548!important}
-html.dark .bg-slate-200{background-color:#293548!important}
-html.dark .border-slate-200,html.dark .border-slate-100{border-color:#334155!important}
-html.dark .border-slate-300{border-color:#475569!important}
-html.dark .text-slate-800{color:#e2e8f0!important}
-html.dark .text-slate-700{color:#cbd5e1!important}
-html.dark .text-slate-600{color:#94a3b8!important}
-html.dark .text-slate-500{color:#64748b!important}
-html.dark input,html.dark select,html.dark textarea{background-color:#293548!important;border-color:#475569!important;color:#e2e8f0!important}
-html.dark .bg-blue-50{background-color:#1e3a5f!important}
-html.dark .bg-emerald-50{background-color:#1a3a2e!important}
-html.dark .bg-amber-50{background-color:#3a2e0f!important}
-html.dark .bg-rose-50{background-color:#3a1a1a!important}
-/* ── 導覽（v9.2）─────────────────────────── */
-.nav-btn{display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:.55rem .75rem;border-radius:.5rem;color:#cbd5e1;font-size:.875rem;font-weight:700;text-align:left;transition:background .15s,color .15s}
-.nav-btn small{font-size:10px;font-weight:400;color:#64748b;margin-top:1px}
-.nav-btn:hover{background:#1e293b;color:#fff}
-.nav-btn.active{background:#2563eb;color:#fff}
-.nav-btn.active small{color:#bfdbfe}
-.bnav-btn{display:flex;flex-direction:column;align-items:center;gap:1px;padding:.4rem 0 .5rem;font-size:11px;font-weight:700;color:#94a3b8}
-.bnav-btn span{font-size:1.15rem;line-height:1.4rem}
-.bnav-btn.active{color:#60a5fa}
-.sub-btn{padding:.35rem .8rem;border-radius:.4rem;color:#64748b;transition:background .15s,color .15s;flex:1;white-space:nowrap}
-.sub-btn.active{background:#fff;color:#1d4ed8;box-shadow:0 1px 2px rgba(0,0,0,.08)}
-.tool-card{display:flex;flex-direction:column;align-items:center;gap:2px;padding:.75rem .5rem;background:#fff;border:1px solid #e2e8f0;border-radius:.75rem;transition:border-color .15s,box-shadow .15s}
-.tool-card:hover{border-color:#60a5fa;box-shadow:0 1px 4px rgba(0,0,0,.06)}
-.tool-card span{font-size:1.4rem}.tool-card b{font-size:.8rem;color:#334155}.tool-card small{font-size:10px;color:#94a3b8}
-.chip{padding:.35rem .8rem;background:#fff;border:1px solid #e2e8f0;border-radius:9999px;font-size:.75rem;font-weight:700;color:#475569;transition:border-color .15s,color .15s}
-.chip:hover{border-color:#60a5fa;color:#2563eb}
-.spin{width:18px;height:18px;border:2.5px solid #cbd5e1;border-top-color:#2563eb;border-radius:50%;animation:spin .7s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-html.dark .sub-btn.active{background:#334155;color:#93c5fd}
-html.dark .tool-card,html.dark .chip{background:#1e293b;border-color:#334155}
-html.dark .tool-card b{color:#e2e8f0}
-html.dark .chip{color:#cbd5e1}
-html.dark #loader{background-color:rgba(15,23,42,.8)!important}
-/* ── Print / PDF Export ───────────────────── */
-@media print{
-  #sidebar,#bottomNav,#stockBar,.no-print,button{display:none!important}
-  main{padding-bottom:0!important}
-  main{overflow:visible!important;width:100%!important}
-  body{overflow:visible!important;height:auto!important;display:block!important}
-  #welcome,#results,#portfolio,#networthPanel,#calcPanel,#comparePanel,#marketPanel{display:block!important;overflow:visible!important}
-  .fade-in{animation:none!important}
-  @page{margin:1.5cm}
-}
-</style>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="src/app.css?v=10.0">
+<script>try{if(localStorage.getItem('kaku_dark')==='1')document.documentElement.classList.add('dark')}catch(e){}</script>
 </head>
-<body class="flex h-screen overflow-hidden bg-slate-100 text-slate-800">
+<body>
 
-<!-- SIDEBAR（桌面常駐；手機為 ☰ 抽屜，含設定）-->
-<aside id="sidebar" class="w-52 bg-slate-900 flex flex-col shrink-0 fixed md:static inset-y-0 left-0 z-40 -translate-x-full md:translate-x-0 transition-transform duration-200">
-  <div class="px-4 py-4 border-b border-slate-800">
-    <p class="text-sm font-bold text-white">📊 個人財務 OS</p>
-    <p class="text-[11px] text-slate-500 mt-0.5 font-mono">v9.2 · 資料只存本機</p>
-  </div>
-  <nav class="p-3 flex-1 flex flex-col gap-1 overflow-auto ns" aria-label="主選單">
-    <button data-nav="stock" onclick="setMode('stock')" class="nav-btn">📈 個股<small>分析 · 雙股比較</small></button>
-    <button data-nav="assets" onclick="setMode('portfolio')" class="nav-btn">💼 資產<small>我的持股 · 淨資產</small></button>
-    <button data-nav="market" onclick="setMode('market')" class="nav-btn">🌍 市場<small>台股溫度 · 匯率 · 加密</small></button>
-    <button data-nav="calc" onclick="setMode('calc')" class="nav-btn">🧮 試算<small>複利 · 定期定額 · 定存</small></button>
+<header class="top">
+  <button class="brand" onclick="setMode('home')" aria-label="回到總覽">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span>財務 OS</span>
+  </button>
+  <nav class="mainnav" aria-label="主選單">
+    <button data-nav="home" onclick="setMode('home')">總覽</button>
+    <button data-nav="stock" onclick="setMode('stock')">個股</button>
+    <button data-nav="assets" onclick="setMode('portfolio')">資產</button>
+    <button data-nav="calc" onclick="setMode('calc')">試算</button>
   </nav>
-  <div class="p-3 border-t border-slate-800 text-[11px] text-slate-400 space-y-1.5 no-print">
-    <div id="apiKeySection" class="hidden"></div>
-    <button onclick="toggleDark()" class="block hover:text-white transition-colors">🌙 深色模式</button>
-    <button onclick="exportBackup()" class="block hover:text-white transition-colors" title="把本機所有資料下載成 JSON（不經任何伺服器）">💾 備份資料</button>
-    <label class="block hover:text-white transition-colors cursor-pointer" title="從備份 JSON 還原（會覆蓋本機資料）">📂 還原資料<input type="file" accept="application/json,.json" class="hidden" onchange="importBackup(this)"></label>
-    <p class="pt-1.5 text-slate-600 leading-relaxed">數據：FinMind 日收盤<br>⚠️ 僅供參考，非投資建議</p>
+  <div class="search" role="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="inp" placeholder="代號或名稱" autocomplete="off" spellcheck="false" aria-label="搜尋股票代號或名稱"
+      role="combobox" aria-expanded="false" aria-controls="searchPop"
+      onfocus="searchOpen()" oninput="searchOpen()" onkeydown="searchKey(event)" onblur="setTimeout(searchClose,150)">
+    <kbd>/</kbd>
+    <div id="searchPop" class="pop" hidden></div>
   </div>
-</aside>
-<div id="backdrop" class="hidden md:hidden fixed inset-0 bg-black/40 z-30" onclick="toggleSidebar(false)"></div>
-<div id="toastBox" class="fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 items-center pointer-events-none"></div>
-
-<!-- 手機底部選單 -->
-<nav id="bottomNav" class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900 border-t border-slate-800 grid grid-cols-4 no-print" aria-label="主選單">
-  <button data-nav="stock" onclick="setMode('stock')" class="bnav-btn"><span>📈</span>個股</button>
-  <button data-nav="assets" onclick="setMode('portfolio')" class="bnav-btn"><span>💼</span>資產</button>
-  <button data-nav="market" onclick="setMode('market')" class="bnav-btn"><span>🌍</span>市場</button>
-  <button data-nav="calc" onclick="setMode('calc')" class="bnav-btn"><span>🧮</span>試算</button>
-</nav>
-
-<!-- MAIN -->
-<main class="flex-1 flex flex-col overflow-hidden relative pb-14 md:pb-0">
-
-  <header class="bg-white border-b border-slate-200 px-4 md:px-6 py-2.5 shrink-0 flex items-center gap-x-3 gap-y-2 flex-wrap">
-    <button class="md:hidden text-xl text-slate-600 shrink-0" onclick="toggleSidebar()" aria-label="選單與設定">☰</button>
-    <div class="min-w-0 flex-1">
-      <p id="hTitle" class="text-base font-bold text-slate-800 truncate">📈 個股分析</p>
-      <p id="hSub" class="text-xs text-slate-400 mt-0.5 truncate">輸入代號，六個面向一次看完</p>
-    </div>
-    <div id="subNav" class="hidden order-last sm:order-none w-full sm:w-auto bg-slate-100 rounded-lg p-0.5 text-xs font-bold no-print"></div>
-    <button onclick="exportPDF()" class="no-print shrink-0 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 text-xs font-bold rounded-lg transition-colors" title="列印 / 存成 PDF">📄</button>
-  </header>
-
-  <!-- 個股搜尋列（只在「個股分析」顯示）-->
-  <div id="stockBar" class="bg-white border-b border-slate-200 px-4 md:px-6 py-2 shrink-0 no-print">
-    <div class="flex gap-2 items-center max-w-3xl">
-      <input id="inp" value="2330.TW" placeholder="輸入代號：2330、2454、NVDA…" autocomplete="off" spellcheck="false"
-        onkeydown="if(event.key==='Enter')run()" aria-label="股票代號"
-        class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-500">
-      <button onclick="run()" id="runBtn" class="shrink-0 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-400 text-white text-sm font-bold px-4 py-2 rounded-lg transition-colors">分析</button>
-      <button onclick="toggleGoal()" id="goalBtn" class="shrink-0 px-2.5 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm transition-colors" title="分析目標（選填）：先寫下想確認什麼，結果出來再對照">🎯</button>
-    </div>
-    <div id="goalWrap" class="hidden mt-2 max-w-3xl">
-      <textarea id="goalInp" rows="2" placeholder="這次想確認什麼？例：2330 是否適合長抱至 2028（先寫再分析，結果出來後對照）"
-        onchange="goalSave(this.value)"
-        class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-blue-500 resize-none"></textarea>
+  <div class="menu-wrap">
+    <button class="icon-btn" id="menuBtn" onclick="menuToggle()" aria-label="設定" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+    <div id="menuPop" class="pop" hidden>
+      <button class="pop-item" onclick="toggleDark();menuToggle(false)">切換亮色／藍曬</button>
+      <button class="pop-item" onclick="menuToggle(false);exportPDF()">列印或存成 PDF</button>
+      <button class="pop-item" onclick="exportBackup();menuToggle(false)">下載備份</button>
+      <label class="pop-item" style="cursor:pointer">從備份還原<input type="file" accept="application/json,.json" class="hidden" style="display:none" onchange="importBackup(this);menuToggle(false)"></label>
+      <div id="apiKeySection" class="hidden"></div>
+      <p>持股與收支只存在這台裝置。<br>行情：FinMind 日收盤。<br><span id="verTag"></span></p>
     </div>
   </div>
+</header>
+<div id="subNav" class="subnav ns no-print hidden"></div>
+<h1 id="hTitle" class="sr-only">總覽</h1>
 
-  <!-- Loading -->
-  <div id="loader" class="hidden absolute inset-0 bg-slate-100/80 z-20 flex items-center justify-center">
-    <div class="bg-white border border-slate-200 rounded-xl shadow-sm px-6 py-5 flex items-center gap-3">
-      <span class="spin"></span>
-      <span id="term" class="text-sm text-slate-600">分析中…</span>
-    </div>
-  </div>
+<main>
+  <!-- 總覽：3D 持股模型 + 最新資訊 -->
+  <div id="homePanel" class="hidden"></div>
 
-  <!-- Welcome -->
-  <div id="welcome" class="flex-1 overflow-y-auto p-5 md:p-8 ns">
-    <div class="max-w-2xl mx-auto space-y-6">
-      <div class="text-center pt-2">
-        <p class="text-4xl mb-2">📊</p>
-        <p class="text-base font-bold text-slate-700">輸入代號，開始分析</p>
-        <p class="text-xs text-slate-400 mt-1">財務健檢 · 估值 · 成長 · 多空 · 決策 · 情境 —— 六個面向一次看完</p>
-      </div>
+  <!-- 個股 -->
+  <div id="welcome" class="page hidden">
+    <div class="welcome">
+      <h1>查一檔股票</h1>
+      <p class="c-flat" style="margin:0 0 22px">從上方搜尋列輸入代號或名稱，或直接點下面的標的。</p>
       <div id="recentPicks"></div>
-      <div>
-        <p class="text-xs text-slate-400 mb-2 text-center">熱門標的</p>
-        <div id="qp" class="flex gap-2 flex-wrap justify-center"></div>
-      </div>
-      <div>
-        <p class="text-xs text-slate-400 mb-2 text-center">其他工具</p>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <button onclick="setMode('portfolio')" class="tool-card"><span>💼</span><b>我的持股</b><small>配置健診 · 停損</small></button>
-          <button onclick="setMode('networth')" class="tool-card"><span>💰</span><b>淨資產</b><small>每月快照 · 趨勢</small></button>
-          <button onclick="setMode('market')" class="tool-card"><span>🌍</span><b>市場</b><small>台股溫度 · 匯率</small></button>
-          <button onclick="setMode('calc')" class="tool-card"><span>🧮</span><b>試算</b><small>複利 · 定期定額</small></button>
-        </div>
-      </div>
-      <details class="text-xs text-slate-500">
-        <summary class="cursor-pointer text-slate-400 text-center select-none">📝 更新紀錄</summary>
-        <ul class="mt-3 space-y-2 bg-white border border-slate-200 rounded-xl p-4 leading-relaxed">
-          <li><b class="text-slate-700">v9.2</b>（2026-12-18）介面精簡：4 大分類 + 手機底部選單、搜尋列移到頁面上方、持股分頁 7→4、市場頁加入台股溫度計、分析不再刻意等待</li>
-          <li><b class="text-slate-700">v9.1</b>（2026-12-12）資安強化（XSS 防護、CSP 收緊、Chart.js SRI）、本機備份還原、機構健診、FinMind 快取</li>
-          <li><b class="text-slate-700">v9.0</b>（2026-06-22）深色模式、雙股比較、價格警報、再平衡建議、PDF 匯出</li>
-          <li><b class="text-slate-700">v8.0</b>（2026-06-19）淨資產追蹤、市場快報</li>
-          <li><b class="text-slate-700">v7.x</b>（2026-06）三燈健診（參考 <a href="https://statementdog.com" target="_blank" rel="noopener noreferrer" class="underline hover:text-blue-500">財報狗</a> 四大框架）、DDM 估值、衛星停損、月度報表、沉沒基金、決策追蹤</li>
-          <li><b class="text-slate-700">v6.0</b> 六層次分析、核心-衛星雙軌制、投資計算器</li>
-        </ul>
-      </details>
-      <p class="text-[11px] text-slate-400 text-center">⚠️ 僅供參考，非投資建議</p>
+      <div id="qp"></div>
+      <p class="foot" style="text-align:left">僅供參考，非投資建議</p>
     </div>
   </div>
-
-  <!-- Results -->
-  <div id="results" class="hidden flex-1 flex flex-col overflow-hidden">
-    <div id="freshBar" class="bg-slate-50 border-b border-slate-200 px-5 py-1.5 flex items-center gap-2 text-xs text-slate-500 shrink-0 flex-wrap"></div>
-    <div id="mktTempBar" class="hidden bg-white border-b border-slate-100 px-5 py-2 flex items-center gap-3 shrink-0 overflow-x-auto ns"></div>
-    <div id="glanceBar" class="grid grid-cols-3 sm:grid-cols-6 gap-px bg-slate-200 border-b border-slate-200 shrink-0"></div>
-    <div id="tabBar" class="bg-white border-b border-slate-200 px-4 flex gap-0.5 shrink-0 overflow-x-auto ns"></div>
-    <div id="tabContent" class="flex-1 overflow-y-auto p-5 ns"></div>
+  <div id="results" class="page hidden">
+    <div id="hero"></div>
+    <div id="tabBar" class="tabs ns no-print" role="tablist"></div>
+    <div id="tabContent"></div>
+    <p class="foot">數據來自 FinMind 日收盤，僅供參考，非投資建議</p>
   </div>
+  <div id="comparePanel" class="page hidden"></div>
 
-  <!-- Portfolio (個人資產分析 · 核心-衛星雙軌制) -->
-  <div id="portfolio" class="hidden flex-1 overflow-y-auto p-4 md:p-6 ns"></div>
-
-  <!-- Calculator 投資計算器 -->
-  <div id="calcPanel" class="hidden flex-1 overflow-y-auto p-4 md:p-6 ns"></div>
-
-  <!-- 淨資產追蹤 -->
-  <div id="networthPanel" class="hidden flex-1 overflow-y-auto p-4 md:p-6 ns"></div>
-
-  <!-- 市場快報 -->
-  <div id="marketPanel" class="hidden flex-1 overflow-y-auto p-4 md:p-6 ns"></div>
-
-
-  <!-- 比較分析 -->
-  <div id="comparePanel" class="hidden flex-1 overflow-y-auto p-4 md:p-6 ns"></div>
-
+  <!-- 資產 / 市場 / 試算 -->
+  <div id="portfolio" class="page hidden"></div>
+  <div id="networthPanel" class="page hidden"></div>
+  <div id="marketPanel" class="page hidden"></div>
+  <div id="calcPanel" class="page hidden"></div>
 </main>
+
+<div id="loader" class="hidden"><div><span class="spin"></span><span id="term">讀取中</span></div></div>
+<div id="toastBox" role="status" aria-live="polite"></div>
+
+<nav id="bottomNav" class="no-print" aria-label="主選單">
+  <button data-nav="home" onclick="setMode('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>總覽</button>
+  <button data-nav="stock" onclick="setMode('stock')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M8 15l4-5 3 3 5-7"/></svg>個股</button>
+  <button data-nav="assets" onclick="setMode('portfolio')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>資產</button>
+  <button data-nav="calc" onclick="setMode('calc')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18"/><path d="M8 7h8M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/></svg>試算</button>
+</nav>
 
 <script>
 // ─── CONFIG ──────────────────────────────────────────────
 const FM='https://api.finmindtrade.com/api/v4/data';
 const MODEL='claude-sonnet-5-5';   // 需 Worker 代理（PROXY_URL）才會實際呼叫
-const VERSION='v9.2';
+const VERSION='v10.0';
 const PROXY_URL=null;
 const cache={};
 
@@ -418,64 +302,17 @@ const DB={
   }
 };
 
-// Seeded RNG fallback
-function srng(s){
-  let h=0;
-  for(let i=0;i<s.length;i++){h=Math.imul(31,h)+s.charCodeAt(i)|0}
-  return function(){h=Math.imul(h^h>>>15,h|1);h^=h+Math.imul(h^h>>>7,h|61);return((h^h>>>14)>>>0)/4294967296}
-}
-function fallback(t){
-  const r=srng(t);
-  const sc=Math.floor(r()*40+45);
-  const tr=r()>0.5?'S':'W';
-  const acts=['BUY','HOLD','AVOID'], actsz=['買入','持有','避開'];
-  const ai=Math.floor(r()*3);
-  return{
-    co:`${t} (分析標的)`,score:sc,trend:tr,
-    rev:`近5年營收複合增長率約${Math.floor(r()*20+5)}%，成長軌跡持續`,
-    ni:`淨利率約${(r()*15+8).toFixed(1)}%，${tr==='S'?'呈上升趨勢':'面臨壓力'}`,
-    fcf:`FCF ${r()>0.5?'正值穩定，現金創造能力良好':'面臨壓力，需持續觀察'}`,
-    margin:`毛利率約${(r()*20+25).toFixed(1)}%，${tr==='S'?'改善中':'受到競爭壓縮'}`,
-    debt:`負債比約${Math.floor(r()*30+25)}%，${r()>0.5?'財務結構穩健':'略偏高，需關注'}`,
-    hsum:`財務整體${tr==='S'?'增強中':'轉弱中'}，需持續追蹤關鍵指標`,
-    pe:`~${Math.floor(r()*20+12)}x`,ipe:`~${Math.floor(r()*15+12)}x`,
-    dcf:`目標價估算中`,cur:`請參考即時行情`,
-    verd:['U','F','O'][Math.floor(r()*3)],verdz:['略為低估','合理評價','略為高估'][Math.floor(r()*3)],
-    vsum:`估值需結合產業週期與成長性綜合判斷，建議參考最新法說會資料`,
-    mkt:`目標市場規模估算中`,rate:`產業增長率需進一步調查`,
-    ai:`AI/新技術應用仍在評估中，具潛在想像空間`,
-    y5:`5年展望取決於核心業務競爭力能否維持`,
-    y10:`長線格局需待產業趨勢更加明朗後評估`,
-    gsum:`成長潛力中等，需持續追蹤管理層策略執行進度`,
-    bull:[`核心業務市占率維持穩定，具護城河雛形`,`管理層積極佈局新成長動能，轉型方向明確`,`估值相較同業具備一定安全邊際`],
-    bear:[`競爭壓力持續，市場份額面臨挑戰`,`毛利率改善進度低於預期，需觀察`,`總體經濟逆風可能壓縮短期獲利空間`],
-    bal:`多空論點均有依據，建議等待更多財報數據驗證後再做決策`,
-    act:acts[ai],actz:actsz[ai],
-    st:`短期需持續追蹤季報表現與管理層展望`,
-    lt:`長線投資邏輯需建立在核心競爭力持續驗證上`,
-    cat:[`核心業務市占率提升`,`新產品線順利放量`,`成本結構優化帶動利潤率改善`],
-    risk:[`競爭格局惡化`,`總體經濟下行壓力`,`管理層執行力不確定性`],
-    why:`資訊有限，建議深入研究後再行決策`
-  };
-}
-
 // ─── TAB STATE ───────────────────────────────────────────
 let curTab=0, curData=null, techChart=null, revChart=null, instChart=null, radarChart=null;
-const TABS=[
-  {icon:'🏥',label:'財務健檢'},
-  {icon:'📊',label:'估值分析'},
-  {icon:'🚀',label:'成長潛力'},
-  {icon:'⚔️',label:'多空辯論'},
-  {icon:'🎯',label:'投資決策'},
-  {icon:'📐',label:'情境分析'}
-];
+const TABS=['財務健檢','估值分析','成長潛力','多空辯論','投資決策','情境分析'].map(label=>({label}));
+const DB_DATE='2026-06-01';   // 精選股觀點最後編修日（更新 scripts/stock-db.js 時一併改）
 
 // ─── PORTFOLIO CONSTANTS & GLOBALS ───────────────────────
 const PF_KEY='kaku_portfolio_v1';
 const DARK_KEY='kaku_dark';
 const GOAL_KEY='kaku_goal';
 const UI_KEY='kaku_ui_v1';
-const TRACKS={ core:{label:'核心倉',color:'#10b981',min:70,max:80}, satellite:{label:'衛星倉',color:'#f59e0b',min:20,max:30}, defense:{label:'防禦現金',color:'#3b82f6',min:15,max:100} };
+const TRACKS={ core:{label:'核心倉',v:'accent',color:'var(--accent)',min:70,max:80}, satellite:{label:'衛星倉',v:'warn',color:'var(--warn)',min:20,max:30}, defense:{label:'防禦現金',v:'alt',color:'var(--alt)',min:15,max:100} };
 const KAKU_TEMPLATE={ holdings:[
   {ticker:'2330.TW',name:'台積電',track:'core',shares:0,cost:0},
   {ticker:'0050.TW',name:'元大台灣50',track:'core',shares:0,cost:0},
@@ -487,34 +324,34 @@ const KAKU_TEMPLATE={ holdings:[
   {ticker:'3017.TW',name:'奇鋐',track:'satellite',shares:0,cost:0},
   {ticker:'2327.TW',name:'國巨',track:'satellite',shares:0,cost:0}
 ], cash:0 };
-let PF={holdings:[],cash:0}, pfPrices={}, pfChart=null, appMode='stock';
+let PF={holdings:[],cash:0}, pfPrices={}, pfChart=null, appMode='home';
 </script>
 
-<!-- 模組化 JS — 全域載入，無 import/export -->
-<script src="src/core.js?v=9.2"></script>
-<script src="src/analysis.js?v=9.2"></script>
-<script src="src/portfolio.js?v=9.2"></script>
-<script src="src/frameworks.js?v=9.2"></script>
-<script src="src/alerts.js?v=9.2"></script>
-<script src="src/market.js?v=9.2"></script>
-<script src="src/networth.js?v=9.2"></script>
-<script src="src/calculator.js?v=9.2"></script>
-<script src="src/compare.js?v=9.2"></script>
+<!-- 模組化 JS：全域載入，無 import/export -->
+<script src="src/core.js?v=10.0"></script>
+<script src="src/analysis.js?v=10.0"></script>
+<script src="src/portfolio.js?v=10.0"></script>
+<script src="src/frameworks.js?v=10.0"></script>
+<script src="src/alerts.js?v=10.0"></script>
+<script src="src/market.js?v=10.0"></script>
+<script src="src/networth.js?v=10.0"></script>
+<script src="src/calculator.js?v=10.0"></script>
+<script src="src/compare.js?v=10.0"></script>
+<script src="src/home.js?v=10.0"></script>
 
 <script>
 // ─── INIT ────────────────────────────────────────────────
+document.getElementById('verTag').textContent='版本 '+VERSION+'，僅供參考，非投資建議';
 pfLoad();
 renderPicks();
 uiRestore();
-// 離線偵測
-window.addEventListener('offline',()=>toast('⚠️ 網路已中斷，報價更新將失敗','warn'));
+window.addEventListener('offline',()=>toast('網路已中斷，暫時無法更新報價','warn'));
 window.addEventListener('online', ()=>toast('網路已恢復','success'));
-// 鍵盤捷徑：按 / 聚焦代號輸入框（個股模式）
 document.addEventListener('keydown',e=>{
-  if(e.key==='/'&&!/INPUT|SELECT|TEXTAREA/.test((document.activeElement||{}).tagName||'')){
-    e.preventDefault(); setMode('stock'); document.getElementById('inp').focus(); document.getElementById('inp').select();
-  }
+  if(e.key==='/'&&!/INPUT|SELECT|TEXTAREA/.test((document.activeElement||{}).tagName||'')){ e.preventDefault(); document.getElementById('inp').focus(); }
+  if(e.key==='Escape') menuToggle(false);
 });
+document.addEventListener('click',e=>{ if(!e.target.closest('.menu-wrap')) menuToggle(false); });
 </script>
 </body>
 </html>

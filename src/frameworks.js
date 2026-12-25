@@ -198,8 +198,7 @@ function fwSentiment(techMap){
   let state='中性', action='正常操作';
   if(score>THRESHOLDS.SENTIMENT_GREED){ state='貪婪'; action='反指標 — 收成而非追高'; }
   else if(score<THRESHOLDS.SENTIMENT_FEAR){ state='恐懼'; action='逆向布局機會'; }
-  reasons.push('⚠️ 融資餘額／違約交割／目標價修正 需人工確認');
-  const s=mkSignal('sentiment',state,Math.round(score),reasons,'framework');
+    const s=mkSignal('sentiment',state,Math.round(score),reasons,'framework');
   s.action_bias=action; s.avgBias=avgBias;
   return s;
 }
@@ -218,7 +217,7 @@ async function instFetchOne(t){
         fmGet('TaiwanStockPrice',id,daysAgo(200)),
         fmGet('TaiwanStockPER',id,daysAgo(370))
       ]);
-      out.closes=px.slice().sort((a,b)=>a.date<b.date?-1:1).map(p=>Number(p.close)).filter(v=>!isNaN(v));
+      out.closes=adjSplit(px.slice().sort((a,b)=>a.date<b.date?-1:1).map(p=>Number(p.close)).filter(v=>v>0)).c;
       const pers=perRaw.slice().sort((a,b)=>a.date<b.date?-1:1);
       const lastPer=pers[pers.length-1];
       if(lastPer) out.per={ PER:Number(lastPer.PER)||null, PBR:Number(lastPer.PBR)||null,
@@ -226,7 +225,7 @@ async function instFetchOne(t){
         history:pers.map(p=>Number(p.PER)).filter(v=>v>0) };
     } else {
       const px=await fmGet('USStockPrice',t,daysAgo(200));
-      out.closes=px.slice().sort((a,b)=>a.date<b.date?-1:1).map(p=>Number(p.Close)).filter(v=>!isNaN(v));
+      out.closes=adjSplit(px.slice().sort((a,b)=>a.date<b.date?-1:1).map(p=>Number(p.Close)).filter(v=>v>0),false).c;
     }
   }catch(e){}
   return out;
@@ -234,9 +233,10 @@ async function instFetchOne(t){
 
 async function runInstitutional(){
   if(instRunning) return;
-  const c=pfCompute();
-  if(!c.rows.length){ toast('請先建立持股組合','warn'); return; }
+  let c=pfCompute();
+  if(!c.rows.length) return;
   instRunning=true; renderPortfolio();
+  await pfRefresh(c.rows.map(r=>r.t)); c=pfCompute();   // 先確保權重用的是最新收盤
   const tickers=[...new Set(c.rows.map(r=>r.t).filter(Boolean))];
   const dataMap={};
   // 批次抓取（3 檔一批，避免 FinMind 免費版 429）
@@ -251,8 +251,6 @@ async function runInstitutional(){
     const d=dataMap[r.t]||{};
     const tech=fwTechnical(d.closes);
     techMap[r.t]=tech;
-    // 衛星倉月線停損表共用這份資料（不必再抓一次）
-    if(r.track==='satellite'&&tech&&tech.ma20&&tech.price) satMAStatus[r.t]={price:tech.price,ma20:+tech.ma20.toFixed(2),dist:+((tech.price-tech.ma20)/tech.ma20*100).toFixed(2)};
     if(d.per) perMap[r.t]=d.per;
     perStock.push({ row:r, tech, risk:fwRisk(r,c.gross,tech), value:fwValue(r,d.per) });
   });
@@ -264,13 +262,13 @@ async function runInstitutional(){
   let health=100; const flags=[], actions=[];
   perStock.forEach(p=>{
     const nm=p.row.name||p.row.t;
-    if(p.risk.flags.discipline_violation){ health-=15; flags.push(`${nm} 違反停損紀律`); actions.push({pri:1,txt:`${nm}：停損（風控 F3 — ${p.row.plPct!=null?p.row.plPct.toFixed(1)+'%':''} 已破月線）`}); }
-    else if(p.risk.flags.stop_loss_triggered){ health-=8; flags.push(`${nm} 觸發月線停損`); actions.push({pri:2,txt:`${nm}：分批出場（技術 F4 跌破月線）`}); }
-    if(p.risk.flags.position_oversized){ health-=5; flags.push(`${nm} 部位超標`); actions.push({pri:3,txt:`${nm}：減碼至紀律上限內（風控 F3）`}); }
+    if(p.risk.flags.discipline_violation){ health-=15; flags.push(`${nm} 違反停損紀律`); actions.push({pri:1,txt:`${nm}：停損（${p.row.plPct!=null?p.row.plPct.toFixed(1)+'%':''} 已破月線）`}); }
+    else if(p.risk.flags.stop_loss_triggered){ health-=8; flags.push(`${nm} 觸發月線停損`); actions.push({pri:2,txt:`${nm}：分批出場，已跌破月線`}); }
+    if(p.risk.flags.position_oversized){ health-=5; flags.push(`${nm} 部位超標`); actions.push({pri:3,txt:`${nm}：減碼至紀律上限內`}); }
     if(p.value.verdict==='Step4 通過'&&p.tech.verdict==='HOLD/BUY') actions.push({pri:4,txt:`${nm}：估值＋技術雙訊號正向，可評估加碼（F6+F4）`});
   });
   divSig.reasons.forEach(r=>{ if(divSig.verdict==='FLAG'){ health-=8; flags.push(r); } });
-  if(divSig.suggested_sectors.length) actions.push({pri:5,txt:`補防禦板塊：${divSig.suggested_sectors.join('、')}（多元化 F2）`});
+  if(divSig.suggested_sectors.length) actions.push({pri:5,txt:`補防禦板塊：${divSig.suggested_sectors.join('、')}`});
   if(gdSig.verdict==='IMBALANCE'){ health-=6; flags.push('成長/股息配置失衡'); }
   if(sentSig.score>THRESHOLDS.SENTIMENT_GREED){ health-=5; flags.push('情緒過熱（proxy）'); }
   health=Math.max(0,Math.round(health));
@@ -279,87 +277,28 @@ async function runInstitutional(){
     ts:new Date().toLocaleString('zh-TW') };
   instRunning=false;
   renderPortfolio();
-  toast(`健診完成：健康分數 ${health}`,health>=70?'success':'warn');
+  
 }
 
-const VERDICT_ZH={INSUFFICIENT_DATA:'資料不足','Step4 通過':'✓ 估值合理','Step4 未過':'估值偏高'};
-// ─── UI：機構健診分頁 ──────────────────────────────────────
+const TECH_ZH={HOLD:'中性','HOLD/BUY':'偏強','SELL/減碼':'偏弱','HOLD/慎追':'過熱','觀察買點':'超賣',INSUFFICIENT_DATA:'資料不足'};
+const VERDICT_ZH={INSUFFICIENT_DATA:'沒有資料','Step4 通過':'低於自身中位數','Step4 未過':'高於自身中位數'};
+// ─── UI：健診 ─────────────────────────────────────────────
 function renderInstitutional(){
-  const c=pfCompute();
-  const priced=c.rows.some(r=>r.value!=null);
-  let head=`<div class="flex items-center justify-between flex-wrap gap-2">
-    <div><p class="text-sm font-bold text-slate-700">🩺 組合健診 ${srcBadge('framework')}</p>
-      <p class="text-[11px] text-slate-400 mt-0.5">一鍵檢查：技術趨勢 · 停損 · 部位集中度 · 估值 · 股息配置</p></div>
-    <button onclick="runInstitutional()" ${instRunning?'disabled':''} class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-400 text-white text-xs font-bold rounded-lg">${instRunning?'⏳ 分析中...':'🩺 執行健診'}</button>
-  </div>`;
-  if(!c.rows.length) return head+`<p class="text-xs text-slate-400 text-center py-8">尚無持股，請先在「持股」建立組合</p>`;
-  if(!priced) head+=`<p class="text-[11px] text-amber-600 mt-2">💡 建議先在「持股」按「更新報價」，權重計算才準確</p>`;
-  if(!instResult) return head+`<p class="text-xs text-slate-400 text-center py-8">點「執行健診」開始（每檔抓 200 日收盤 + 估值數據，約 5–15 秒）</p>`;
-  const R=instResult;
-  const hcol=R.health>=70?'text-emerald-600':R.health>=40?'text-amber-500':'text-red-500';
-  let html=head;
-  // 健康分數 + 旗標
-  html+=`<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
-    <div class="bg-white border border-slate-200 rounded-xl p-4 text-center">
-      <p class="text-[11px] text-slate-400">健康分數（滿分 100）</p>
-      <p class="text-4xl font-black ${hcol} mt-1">${R.health}</p>
-      <p class="text-[10px] text-slate-400 mt-1">數據日 ${R.data_date} ｜ ${R.ts}</p>
-    </div>
-    <div class="bg-white border border-slate-200 rounded-xl p-4 md:col-span-2">
-      <p class="text-xs font-bold text-slate-600 mb-2">🚩 風險旗標（${R.flags.length}）</p>
-      ${R.flags.length?R.flags.map(f=>`<p class="text-[11px] text-red-500 leading-relaxed">• ${esc(f)}</p>`).join(''):'<p class="text-xs text-emerald-600">無風險旗標</p>'}
-    </div>
-  </div>`;
-  // 行動優先序
-  if(R.actions.length) html+=`<div class="bg-white border border-indigo-200 rounded-xl p-4 mt-3">
-    <p class="text-xs font-bold text-slate-600 mb-2">📋 行動優先序 ${srcBadge('framework')}</p>
-    ${R.actions.map((a,i)=>`<p class="text-[11px] text-slate-600 leading-relaxed"><b class="text-indigo-600">${i+1}.</b> ${esc(a.txt)}</p>`).join('')}
-  </div>`;
-  // 逐檔三維訊號表
-  html+=`<div class="bg-white border border-slate-200 rounded-xl p-4 mt-3 overflow-x-auto ns">
-    <p class="text-xs font-bold text-slate-600 mb-2">📊 逐檔訊號</p>
-    <table class="w-full text-[11px]"><thead><tr class="text-slate-400 border-b border-slate-200">
-      <th class="px-1.5 py-1 text-left">標的</th><th class="px-1.5 py-1 text-left">趨勢</th><th class="px-1.5 py-1 text-right">RSI</th>
-      <th class="px-1.5 py-1 text-left">技術判定</th><th class="px-1.5 py-1 text-left">風控</th><th class="px-1.5 py-1 text-left">估值</th>
-    </tr></thead><tbody>
-    ${R.perStock.map(p=>{
-      const t=p.tech, riskBad=p.risk.verdict==='ACTION';
-      const vCol=p.value.verdict==='Step4 通過'?'text-emerald-600':p.value.verdict==='Step4 未過'?'text-amber-600':'text-slate-400';
-      return `<tr class="border-b border-slate-100 ${riskBad?'bg-red-50':''}">
-        <td class="px-1.5 py-1.5 font-bold">${esc(p.row.name||p.row.t)}</td>
-        <td class="px-1.5 py-1.5">${t.trend||'—'}</td>
-        <td class="px-1.5 py-1.5 text-right tabular-nums">${t.rsi!=null?t.rsi.toFixed(0):'—'}</td>
-        <td class="px-1.5 py-1.5">${t.verdict||'—'}</td>
-        <td class="px-1.5 py-1.5 ${riskBad?'text-red-500 font-bold':'text-emerald-600'}">${riskBad?esc(p.risk.reasons[0]):'✓'}</td>
-        <td class="px-1.5 py-1.5 ${vCol}">${esc(VERDICT_ZH[p.value.verdict]||p.value.verdict)}</td>
-      </tr>`;
-    }).join('')}
-    </tbody></table>
-    <p class="text-[10px] text-slate-400 mt-2">F6 僅自動檢查 Step4 估值（TaiwanStockPER）；Step0-3（護城河/ROE/負債/FCF）需財報數據或 AI 輔助</p>
-  </div>`;
-  // 組合層三卡
-  html+=`<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <p class="text-xs font-bold text-slate-600 mb-2">🧩 多元化 F2 <span class="text-[10px] font-normal ${R.divSig.verdict==='OK'?'text-emerald-600':'text-red-500'}">${R.divSig.verdict}</span></p>
-      ${R.divSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${esc(r)}</p>`).join('')}
-      <p class="text-[10px] text-slate-400 mt-1.5">科技因子暴露 ${R.divSig.factor_exposure.toFixed(1)}%（上限 ${THRESHOLDS.SINGLE_FACTOR_MAX}%）</p>
-    </div>
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <p class="text-xs font-bold text-slate-600 mb-2">⚖️ 成長 vs 股息 F9 <span class="text-[10px] font-normal ${R.gdSig.verdict==='OK'?'text-emerald-600':'text-amber-600'}">${R.gdSig.verdict}</span></p>
-      ${R.gdSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${esc(r)}</p>`).join('')}
-      <div class="mt-1.5">${R.gdSig.classified.map(x=>`<span class="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 mr-1 mb-1">${esc(x.name)} ${esc(x.type)}${x.yield!=null?' '+x.yield.toFixed(1)+'%':''}</span>`).join('')}</div>
-    </div>
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <p class="text-xs font-bold text-slate-600 mb-2">🌡️ 情緒 F7 <span class="text-[10px] font-normal">${R.sentSig.verdict} ${R.sentSig.score}</span></p>
-      ${R.sentSig.reasons.map(r=>`<p class="text-[11px] text-slate-500 leading-relaxed">• ${esc(r)}</p>`).join('')}
-      <p class="text-[11px] font-bold ${R.sentSig.score>THRESHOLDS.SENTIMENT_GREED?'text-red-500':'text-slate-600'} mt-1">→ ${R.sentSig.action_bias}</p>
-    </div>
-  </div>`;
-  // 需人工框架說明
-  html+=`<details class="mt-3 text-[11px] text-slate-400">
-    <summary class="cursor-pointer select-none">ℹ️ 哪些項目沒有自動檢查？</summary>
-    <p class="mt-1.5 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-3">F1 市場掃描（族群資金流/題材輪動）｜ F5 總經傳導（GDP/CPI/匯率→類股）｜ F8 業績解讀（財報 vs 共識/指引方向）｜ F10 事件衝擊（地緣/黑天鵝）。這些判斷請搭配個股分析的 AI 模式或人工研究，結論標注【AI/人工】來源。<br>這些需要財報、新聞或人工判斷，沒有免費的結構化資料源。</p>
-  </details>
-  <p class="text-[11px] text-slate-400 text-center mt-3">⚠️ 規則引擎輸出僅供紀律輔助參考，非投資建議</p>`;
-  return html;
+  const R=instResult, btn=`<button onclick="runInstitutional()" ${instRunning?'disabled':''} class="btn pri">${instRunning?'檢查中':R?'重新健診':'開始健診'}</button>`;
+  const head=`<div class="flex items-center justify-between gap-3 flex-wrap mb-3"><h2 class="h">組合健診 <span class="src">趨勢、停損、集中度、估值、股息配置</span></h2>${btn}</div>`;
+  if(!R) return head+card('<p class="c-flat">每檔抓 200 日收盤與一年估值，約 5 到 15 秒。</p>');
+  const li=a=>`<ul class="space-y-2">${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
+  const ok=(sig,good)=>`<span class="src ${sig.verdict===good?'':'c-warn'}">${sig.verdict===good?'正常':'需要注意'}</span>`;
+  return head+`<div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+    ${card(`<span class="c-flat">健康分數</span><p style="font-size:54px;font-weight:500;line-height:1.1" class="${R.health<40?'c-bad':R.health<70?'c-warn':''}">${R.health}</p><p class="text-xs c-mute">滿分 100，每個問題扣 5 到 15 分<br>${esc(R.ts)}</p>`)}
+    ${card(H('先處理這些',srcBadge('framework'))+(R.actions.length?`<ol class="space-y-2" style="list-style:decimal;padding-left:1.3em">${R.actions.map(a=>`<li>${esc(a.txt)}</li>`).join('')}</ol>`:'<p>沒有需要處理的項目。</p>'),'lg:col-span-2')}
+  </div>
+  <div class="sheet mt-4 overflow-x-auto" style="padding:4px 16px"><table class="tbl" style="min-width:680px"><thead><tr><th>標的</th><th>趨勢</th><th class="n">RSI</th><th>技術判定</th><th>風控</th><th>本益比</th></tr></thead><tbody>
+    ${R.perStock.map(p=>{ const t=p.tech, bad=p.risk.verdict==='ACTION'; return `<tr><td class="font-semibold whitespace-nowrap">${esc(p.row.name||p.row.t)}</td><td class="whitespace-nowrap">${t.trend||'—'}</td><td class="n">${t.rsi!=null?t.rsi.toFixed(0):'—'}</td><td class="whitespace-nowrap">${TECH_ZH[t.verdict]||esc(t.verdict||'—')}</td><td>${dot(bad?'bad':'good')}<span class="ml-2">${bad?esc(p.risk.reasons[0]):'通過'}</span></td><td class="whitespace-nowrap">${esc(VERDICT_ZH[p.value.verdict]||p.value.verdict)}</td></tr>`; }).join('')}</tbody></table></div>
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4 items-start">
+    ${card(H('分散程度',ok(R.divSig,'OK'))+li(R.divSig.reasons)+`<p class="text-xs c-mute mt-2">科技類股合計 ${R.divSig.factor_exposure.toFixed(1)}%，上限 ${THRESHOLDS.SINGLE_FACTOR_MAX}%</p>`)}
+    ${card(H('成長與股息',ok(R.gdSig,'OK'))+li(R.gdSig.reasons)+`<p class="text-xs c-mute mt-2">${R.gdSig.classified.map(x=>esc(x.name)+' '+esc(x.type)+(x.yield!=null?' '+x.yield.toFixed(1)+'%':'')).join('、')}</p>`)}
+    ${card(H('情緒',`<span class="src">${esc(R.sentSig.verdict)} ${R.sentSig.score}</span>`)+li(R.sentSig.reasons)+`<p class="mt-2">${esc(R.sentSig.action_bias)}</p>`)}
+  </div>
+  <details class="mt-3 text-xs c-flat"><summary style="cursor:pointer">哪些項目沒有自動檢查</summary><p class="mt-2">護城河、ROE、負債結構、產業資金流、總經傳導、業績相對共識、突發事件。這些需要財報或人工判斷，沒有免費的結構化資料源。</p></details>`;
 }

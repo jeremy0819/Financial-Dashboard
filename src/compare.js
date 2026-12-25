@@ -1,129 +1,30 @@
 // ─── compare.js ──────────────────────────────────────────
 // 比較分析面板
-// 依賴：core.js（toast）, analysis.js（fetchReal, computeRadarScores）
+// 依賴：core.js（toast）, analysis.js（fetchReal, buildView）
 // ─────────────────────────────────────────────────────────
 
-let cmpChart1=null,cmpChart2=null;
-
+let cmpChart1=null;
 function renderComparePanel(){
-  const panel=document.getElementById('comparePanel');
-  const saved=lsGet(UI_KEY,{});
-  const defA=pfNorm(saved.cmpA)||'2330.TW', defB=pfNorm(saved.cmpB)||'NVDA';
-  panel.innerHTML=`<div class="max-w-5xl mx-auto space-y-4 fade-in">
-    <div class="bg-white border border-slate-200 rounded-xl p-3 flex gap-2 items-center">
-      <input id="cmpA" value="${esc(defA)}" aria-label="標的 A" onkeydown="if(event.key==='Enter')runCompare()" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400">
-      <span class="text-slate-400 font-bold text-sm">vs</span>
-      <input id="cmpB" value="${esc(defB)}" aria-label="標的 B" onkeydown="if(event.key==='Enter')runCompare()" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400">
-      <button onclick="runCompare()" id="cmpRunBtn" class="shrink-0 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold rounded-lg transition-colors">比較</button>
-    </div>
-    <div id="cmpResult"><p class="text-xs text-slate-400 text-center py-10">輸入兩個代號（例：2330 vs NVDA）後按「比較」</p></div>
-  </div>`;
+  const u=lsGet(UI_KEY,{}), A=pfNorm(u.cmpA)||'2330.TW', B=pfNorm(u.cmpB)||'2454.TW', f=(id,v,l)=>`<input id="${id}" class="fld" style="flex:1;min-width:0" value="${esc(v)}" aria-label="${l}" onkeydown="if(event.key==='Enter')runCompare()">`;
+  document.getElementById('comparePanel').innerHTML=`<div class="flex gap-2 items-center mb-5" style="max-width:560px">${f('cmpA',A,'標的一')}<span class="c-mute">對</span>${f('cmpB',B,'標的二')}<button onclick="runCompare()" id="cmpRunBtn" class="btn pri">比較</button></div><div id="cmpResult"></div>`;
 }
-
 async function runCompare(){
-  const btn=document.getElementById('cmpRunBtn');
-  if(btn){ btn.disabled=true; btn.textContent='⏳'; }
-  const tA=pfNorm(document.getElementById('cmpA').value);
-  const tB=pfNorm(document.getElementById('cmpB').value);
-  if(!tA||!tB){ toast('請輸入兩個代號','warn'); if(btn){btn.disabled=false;btn.textContent='比較';} return; }
-  try{ const u=lsGet(UI_KEY,{}); u.cmpA=tA; u.cmpB=tB; localStorage.setItem(UI_KEY,JSON.stringify(u)); }catch(e){}
-  document.getElementById('cmpResult').innerHTML='<p class="text-slate-400 text-sm text-center py-12">⏳ 同時抓取兩檔數據中...</p>';
-  const [r1,r2]=await Promise.all([cmpFetch(tA),cmpFetch(tB)]);
-  if(btn){ btn.disabled=false; btn.textContent='比較'; }
-  displayCompare(tA,r1,tB,r2);
+  const A=pfNorm(document.getElementById('cmpA').value), B=pfNorm(document.getElementById('cmpB').value), btn=document.getElementById('cmpRunBtn');
+  if(!A||!B||A===B){ toast('請填兩個不同的代號','warn'); return; }
+  uiSave({cmpA:A,cmpB:B}); btn.disabled=true; document.getElementById('cmpResult').innerHTML=NO('同時讀取兩檔數據');
+  const [a,b]=await Promise.all([cmpFetch(A),cmpFetch(B)]); btn.disabled=false; displayCompare(A,a,B,b);
 }
-
-async function cmpFetch(ticker){
-  const d=DB[ticker]?JSON.parse(JSON.stringify(DB[ticker])):{co:ticker,score:50,trend:'?',rev:'—',ni:'—',fcf:'—',margin:'—',debt:'—',hsum:'—',pe:'—',ipe:'—',dcf:'—',cur:'—',verd:'?',verdz:'—',vsum:'—',mkt:'—',rate:'—',ai:'—',y5:'—',y10:'—',gsum:'—',bull:[],bear:[],bal:'—',act:'—',actz:'—',st:'—',lt:'—',cat:[],risk:[],why:'—',sc:null};
-  try{ d.real=await fetchReal(ticker); if(d.real&&d.real.name&&!DB[ticker]) d.co=d.real.name; }catch(e){} // fetchReal 回傳資料，不會改 d
-  return d;
-}
-
-function displayCompare(tA,dA,tB,dB){
-  const el=document.getElementById('cmpResult'); if(!el) return;
-  const sc=computeRadarScores(dA), sc2=computeRadarScores(dB);
-  const dim=['財務健康','成長性','估值吸引力','籌碼面','技術面','股利'];
-  const rA=dA.real||{}, rB=dB.real||{};
-  const nA=esc(dA.co||tA), nB=esc(dB.co||tB);   // 名稱可能來自 FinMind / AI，一律跳脫
-
-  const metricRow=(label,vA,vB,higherBetter=true)=>{
-    const nA=parseFloat(vA), nB=parseFloat(vB);
-    const aWin=!isNaN(nA)&&!isNaN(nB)&&(higherBetter?nA>nB:nA<nB);
-    const bWin=!isNaN(nA)&&!isNaN(nB)&&(higherBetter?nB>nA:nB<nA);
-    return `<tr class="border-b border-slate-100">
-      <td class="py-1.5 px-3 text-xs text-slate-500 font-medium">${label}</td>
-      <td class="py-1.5 px-3 text-xs text-right tabular-nums font-bold ${aWin?'text-emerald-600':bWin?'text-red-400':'text-slate-700'}">${vA!=null?esc(vA):'—'}</td>
-      <td class="py-1.5 px-3 text-xs text-right tabular-nums font-bold ${bWin?'text-emerald-600':aWin?'text-red-400':'text-slate-700'}">${vB!=null?esc(vB):'—'}</td>
-    </tr>`;
-  };
-
-  const verdMap={B:'BUY 買入',H:'HOLD 持有',A:'AVOID 避開','?':'—'};
-  const verdBadge=(v)=>{const m={B:'bg-emerald-100 text-emerald-700',H:'bg-blue-100 text-blue-700',A:'bg-red-100 text-red-600'};return `<span class="px-2 py-0.5 rounded text-xs font-bold ${m[v]||'bg-slate-100 text-slate-500'}">${verdMap[v]||esc(v)}</span>`;};
-
-  el.innerHTML=`<div class="space-y-4 fade-in">
-    <!-- Header scores -->
-    <div class="grid grid-cols-2 gap-3">
-      <div class="bg-white border border-blue-200 rounded-xl p-4 text-center">
-        <p class="text-xs text-slate-400 mb-1 font-mono">${esc(tA)}</p>
-        <p class="text-xl font-bold text-slate-800">${nA}</p>
-        <p class="text-3xl font-bold tabular-nums text-blue-600 mt-1">${esc(dA.score)}</p>
-        <p class="text-xs text-slate-400">綜合評分</p>
-        <div class="mt-2">${verdBadge(dA.act)}</div>
-        <p class="text-sm tabular-nums text-slate-600 mt-1">${esc(rA.priceStr||dA.cur||'—')}</p>
-      </div>
-      <div class="bg-white border border-violet-200 rounded-xl p-4 text-center">
-        <p class="text-xs text-slate-400 mb-1 font-mono">${esc(tB)}</p>
-        <p class="text-xl font-bold text-slate-800">${nB}</p>
-        <p class="text-3xl font-bold tabular-nums text-violet-600 mt-1">${esc(dB.score)}</p>
-        <p class="text-xs text-slate-400">綜合評分</p>
-        <div class="mt-2">${verdBadge(dB.act)}</div>
-        <p class="text-sm tabular-nums text-slate-600 mt-1">${esc(rB.priceStr||dB.cur||'—')}</p>
-      </div>
-    </div>
-    <!-- Radar charts -->
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <p class="text-xs font-bold text-slate-600 mb-3">🕸 六維雷達對比</p>
-      <div class="grid grid-cols-2 gap-4">
-        <div style="height:220px"><canvas id="cvCmpA"></canvas></div>
-        <div style="height:220px"><canvas id="cvCmpB"></canvas></div>
-      </div>
-      <div class="mt-3 grid grid-cols-6 gap-1">
-        ${dim.map((d,i)=>{const diff=sc[i]-sc2[i];return `<div class="text-center text-[10px]"><p class="text-slate-400">${d}</p><p class="font-bold ${diff>5?'text-blue-600':diff<-5?'text-violet-600':'text-slate-500'}">${diff>0?'+':''}${diff}</p></div>`;}).join('')}
-      </div>
-      <p class="text-[10px] text-slate-400 text-center mt-1">差值：正數表示 ${nA} 領先，負數表示 ${nB} 領先</p>
-    </div>
-    <!-- Metrics table -->
-    <div class="bg-white border border-slate-200 rounded-xl p-4">
-      <p class="text-xs font-bold text-slate-600 mb-3">📊 關鍵指標對比 <span class="font-normal text-slate-400">（綠色=領先）</span></p>
-      <div class="overflow-x-auto"><table class="w-full">
-        <thead><tr class="text-[10px] text-slate-400 border-b border-slate-200">
-          <th class="px-3 py-1.5 text-left">指標</th>
-          <th class="px-3 py-1.5 text-right">${nA}</th>
-          <th class="px-3 py-1.5 text-right">${nB}</th>
-        </tr></thead>
-        <tbody>
-          ${metricRow('現價',rA.priceStr||dA.cur,rB.priceStr||dB.cur,false)}
-          ${metricRow('P/E 本益比',rA.per!=null?rA.per+'x':dA.pe,rB.per!=null?rB.per+'x':dB.pe,false)}
-          ${metricRow('P/B 淨值比',rA.pbr!=null?rA.pbr+'x':'—',rB.pbr!=null?rB.pbr+'x':'—',false)}
-          ${metricRow('殖利率',rA.divYield!=null?rA.divYield+'%':rA.cashYield!=null?rA.cashYield+'%':'—',rB.divYield!=null?rB.divYield+'%':rB.cashYield!=null?rB.cashYield+'%':'—',true)}
-          ${metricRow('月營收 YoY',rA.revYoY!=null?rA.revYoY.toFixed(1)+'%':'—',rB.revYoY!=null?rB.revYoY.toFixed(1)+'%':'—',true)}
-          ${metricRow('毛利率',rA.grossM!=null?rA.grossM.toFixed(1)+'%':dA.margin,rB.grossM!=null?rB.grossM.toFixed(1)+'%':dB.margin,true)}
-          ${metricRow('綜合評分',dA.score,dB.score,true)}
-          ${metricRow('DCF 估值',dA.dcf,dB.dcf,true)}
-        </tbody>
-      </table></div>
-    </div>
-    <p class="text-[11px] text-slate-400 text-center">⚠️ 數據來自 FinMind 日收盤及策展 DB，不構成投資建議</p>
-  </div>`;
-  // Draw both radars
-  setTimeout(()=>{
-    const drawR=(id,scores,label,color)=>{
-      const el=document.getElementById(id); if(!el||typeof Chart==='undefined') return;
-      return new Chart(el.getContext('2d'),{type:'radar',data:{labels:dim,datasets:[{label,data:scores,backgroundColor:color+'33',borderColor:color,pointBackgroundColor:color,pointRadius:3,borderWidth:2}]},options:{responsive:true,maintainAspectRatio:false,animation:false,scales:{r:{min:0,max:100,ticks:{stepSize:25,font:{size:8},color:'#94a3b8'},grid:{color:'#e2e8f0'},pointLabels:{font:{size:10},color:'#475569'}}},plugins:{legend:{display:false}}}});
-    };
-    if(cmpChart1) cmpChart1.destroy();
-    if(cmpChart2) cmpChart2.destroy();
-    cmpChart1=drawR('cvCmpA',sc,dA.co||tA,'#3b82f6'); // 用 hex：drawR 會接 '33' 當透明度
-    cmpChart2=drawR('cvCmpB',sc2,dB.co||tB,'#7c3aed');
-  },60);
+async function cmpFetch(t){ const real=await fetchReal(t).catch(()=>null); return {co:(real&&real.name)||symName(t)||t,real,view:buildView(real)}; }
+function displayCompare(tA,a,tB,b){
+  const el=document.getElementById('cmpResult'); if(!el) return; const rA=a.real||{}, rB=b.real||{}, nA=esc(a.co), nB=esc(b.co), F=(v,d,u)=>v==null?'—':v.toFixed(d)+u;
+  // dir：1 越高越好、-1 越低越好、0 不比
+  const row=(l,x,y,fmt,dir)=>{ const w=dir&&x!=null&&y!=null&&x!==y?((x>y)===(dir>0)?'a':'b'):''; return `<tr><td>${l}</td><td class="n ${w==='a'?'font-bold':'c-flat'}">${fmt(x)}${w==='a'?' ◂':''}</td><td class="n ${w==='b'?'font-bold':'c-flat'}">${w==='b'?'▸ ':''}${fmt(y)}</td></tr>`; };
+  const yA=rA.cashYield??rA.divYield, yB=rB.cashYield??rB.divYield, idx=DIMS.map((_,i)=>i).filter(i=>a.view.dims[i]!=null&&b.view.dims[i]!=null);
+  const head=(n,t,d,c)=>`<div class="sheet"><p style="border-left:4px solid var(--${c});padding-left:10px"><b class="text-lg">${n}</b> <span class="src">${esc(t)}</span></p><p style="font-size:34px;font-weight:500;line-height:1.3">${d.real?d.real.price.toLocaleString():'—'}</p><p class="${upCls((d.real||{}).changePct)}">${sgn((d.real||{}).changePct,2,'%')}</p><p class="mt-1">規則推算 <b style="color:${actColor(d.view.act)}">${d.view.actz}${d.view.score!=null?' '+d.view.score:''}</b></p></div>`;
+  el.innerHTML=`<div class="fade-in"><div class="grid grid-cols-2 gap-4">${head(nA,tA,a,'accent')}${head(nB,tB,b,'warn')}</div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4 items-start">${idx.length>=3?card(H('面向評分',srcBadge('framework'))+chartBox('cvCmp',290)):card(NO('兩檔共同有資料的面向太少，無法畫雷達圖。'))}
+    ${card(H('關鍵指標',srcBadge('data',rA.asOf))+`<table class="tbl"><thead><tr><th></th><th class="n">${nA}</th><th class="n">${nB}</th></tr></thead><tbody>
+      ${row('本益比',rA.per,rB.per,v=>F(v,1,' 倍'),-1)}${row('本益比，近一年位置',rA.perPctile,rB.perPctile,v=>F(v,0,'%'),-1)}${row('股價淨值比',rA.pbr,rB.pbr,v=>F(v,2,' 倍'),-1)}${row('現金殖利率',yA,yB,v=>F(v,2,'%'),1)}${row('月營收年增',rA.revYoY,rB.revYoY,v=>sgn(v,1,'%'),1)}${row('近三月營收年增',rA.revYoY3,rB.revYoY3,v=>sgn(v,1,'%'),1)}${row('毛利率',rA.grossM,rB.grossM,v=>F(v,1,'%'),1)}${row('稅後淨利率',rA.netM,rB.netM,v=>F(v,1,'%'),1)}${row('距月線',rA.maDist,rB.maDist,v=>sgn(v,1,'%'),0)}
+      </tbody></table><p class="text-xs c-mute mt-2">箭頭指向數字較有利的一方。</p>`)}</div><p class="foot">僅供參考，非投資建議</p></div>`;
+  cmpChart1=killChart(cmpChart1); if(idx.length>=3) cmpChart1=mkChart('cvCmp',radarCfg(idx.map(i=>DIMS[i]),[[a.co,idx.map(i=>a.view.dims[i]),'accent'],[b.co,idx.map(i=>b.view.dims[i]),'warn']]));
 }
