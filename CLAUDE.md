@@ -4,7 +4,7 @@
 
 GitHub Pages 靜態網站，個人自用投資工具。  
 即時儀表板（行情 + 專家會診 + 後續建議 + 資產配置 + 新聞）→ 個股會診與六層次分析 → 個人資產 → 投資試算。  
-目前版本：**v11.0**
+目前版本：**v11.1**
 
 Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 
@@ -15,7 +15,8 @@ Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 ```
 index.html              殼（HTML + CSP + DB + 全域常數）；VERSION / DB_DATE / TRACKS 在這裡
 src/
-  theme.js              Tailwind 設定：把 slate/blue/rose… 對應到 CSS 變數（接在 Tailwind CDN 之後載入）
+  theme.js              Tailwind 設定：把 slate/blue/rose… 對應到 CSS 變數（接在 Tailwind 之後載入）
+  lib/                  第三方原始檔：tailwind-3.4.17.js（未修改，validate.sh 會核對雜湊）與授權文字
   live.js               即時層：Fugle 盤中報價、輪詢節奏與額度帳本、開收盤判斷、金鑰設定視窗
   experts.js            專家會診（個股六位、大盤六位）、後續建議 stockPlan、資產配置 allocPlan、個股基本資料快取、新聞
   app.css               設計系統：顏色變數（淺色白模 / 深色藍曬圖）+ 所有元件 class
@@ -269,11 +270,11 @@ git push origin main
 
 其他：
 - **CSP**（index.html `<meta>`）：`object-src 'none'`、`base-uri 'self'`、`form-action 'none'`；script-src 的 jsDelivr 鎖到 Chart.js 單一檔案路徑。新增外部 API 必須同步加進 `connect-src`
-- **CDN**：jsDelivr 腳本必須鎖完整版本 + `integrity` + `crossorigin="anonymous"`（目前 Chart.js 4.6.2）。Tailwind Play CDN 無法 SRI，是已知殘餘風險
+- **CDN**：jsDelivr 腳本必須鎖完整版本 + `integrity` + `crossorigin="anonymous"`（目前 Chart.js 4.6.2）。Tailwind 由自家網站提供（`src/lib/`），不再連 `cdn.tailwindcss.com`；升級方式見 `src/lib/LICENSE-tailwindcss.txt`
 - **`'unsafe-inline'`**：因大量 inline `onclick`，script-src 暫時保留；要移除需先把事件改成 `addEventListener`
 - `target="_blank"` 必須加 `rel="noopener noreferrer"`；全站 `referrer: no-referrer`
 - **本機備份**：`exportBackup()` / `importBackup()` 只處理 `backupKeys()` 白名單內的 key，**不含** Worker token 與 Fugle 金鑰；還原前每筆都 parse + `cleanDeep`
-- src 腳本帶 `?v=11.0` cache-busting，改版時與 `VERSION` 一起更新
+- src 腳本帶 `?v=11.1` cache-busting，改版時與 `VERSION` 一起更新
 
 ---
 

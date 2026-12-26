@@ -20,5 +20,5 @@
     }}
   };
   if(typeof module!=='undefined'&&module.exports) module.exports=cfg;
-  else if(window.tailwind) window.tailwind.config=cfg;   // CDN 被擋時不報錯，外殼仍由 app.css 撐住
+  else if(window.tailwind) window.tailwind.config=cfg;   // Tailwind 沒載入時不報錯，外殼仍由 app.css 撐住
 })();
