@@ -174,7 +174,7 @@ function marketVerdict(E){
 // 目標是占總資產的比例；三種風險程度都符合「股票裡核心 70–80%、現金 15% 以上」
 const ALLOC={safe:['保守',{core:50,satellite:15,defense:35}],mid:['穩健',{core:60,satellite:20,defense:20}],bold:['積極',{core:60,satellite:25,defense:15}]};
 const ALLOC_NAME={core:'核心倉',satellite:'衛星倉',defense:'現金'};
-const riskKey=()=>{ const k=lsGet(UI_KEY,{}).risk; return ALLOC[k]?k:'mid'; };
+const riskKey=()=>{ const k=lsGet(UI_KEY,{}).risk; return Object.keys(ALLOC).includes(k)?k:'mid'; };
 function allocPlan(c){
   const w={...ALLOC[riskKey()][1]}, T=mktTempData&&calcMktTemp(mktTempData), g=c.gross, b=c.byTrack; let tilt='';
   if(T&&T.score>=70){ w.defense+=5; w.satellite=Math.max(w.satellite-5,Math.ceil((100-w.defense)*.2)); w.core=100-w.defense-w.satellite; tilt=`台股溫度 ${T.score} 偏熱，現金目標多 5 個百分點`; } else if(T&&T.score<40&&w.defense>15){ w.defense-=5; w.core+=5; tilt=`台股溫度 ${T.score} 偏冷，核心目標多 5 個百分點`; }
@@ -190,7 +190,7 @@ function allocPlan(c){
     const y=Math.min(spare,need('satellite')); if(y>min){ if(T&&T.score>=70) buys.push({k:'satellite',amt:0,why:'市場偏熱，衛星倉先不補'}); else { buys.push({k:'satellite',amt:y,why:'只挑會診偏多的標的，單檔不超過 5%'}); after.satellite+=y; after.defense-=y; } } }
   return {rows,sells,buys,short:g&&!missing.length&&spare<-min?-spare:0,tilt,after:Object.fromEntries(Object.entries(after).map(([k,v])=>[k,g?v/g*100:0])),g,missing};
 }
-function allocSet(k){ if(ALLOC[k]){ uiSave({risk:k}); appMode==='home'?hmPaint():pfRecompute(); } }
+function allocSet(k){ if(Object.keys(ALLOC).includes(k)){ uiSave({risk:k}); appMode==='home'?hmPaint():pfRecompute(); } }
 function allocBars(A,plan){
   return A.rows.map(r=>`<div class="al"><span>${ALLOC_NAME[r.k]}</span><div class="al-b" title="${plan?'':`目前 ${r.cur.toFixed(1)}%，`}目標 ${r.tar}%"><i style="width:${plan?r.tar:Math.min(100,r.cur)}%;background:${TRACKS[r.k].color}"></i>${plan?'':`<u style="left:${r.tar}%"></u>`}</div><b>${plan?r.tar:r.cur.toFixed(0)}%</b><small>${plan?(A.g?nt(r.tar/100*A.g):''):`目標 ${r.tar}%`}</small></div>`).join('')
     +(A.tilt||!plan?`<p class="al-k">${plan?'':'<i></i>目標'}${A.tilt?`${plan?'':'　'}${esc(A.tilt)}`:''}</p>`:'');

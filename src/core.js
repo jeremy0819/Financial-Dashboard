@@ -254,10 +254,11 @@ function renderPicks(){
 // 還原：網址 #模式/代號 優先（重新整理會留在原頁），否則從總覽開始
 function uiRestore(){
   chartTheme();
-  const [m,t]=decodeURIComponent(location.hash.slice(1)).split('/');
+  let h=''; try{ h=decodeURIComponent(location.hash.slice(1)); }catch(e){} // 網址是外來輸入：格式錯誤就當作沒有
+  const [m,t]=h.split('/');
   if(m==='stock'&&pfNorm(t)) return quickRun(pfNorm(t));
   if(m==='portfolio'&&t) pfActiveTab=PF_TABS.includes(t)?t:'holdings';
-  setMode(MODE_TITLE[m]?m:'home');
+  setMode(m);
 }
 
 // ─── QUICK RUN ───────────────────────────────────────────
@@ -291,7 +292,7 @@ const MODE_TITLE={home:'總覽',market:'市場',stock:'個股分析',compare:'�
 const PANEL_OF={home:'homePanel',portfolio:'portfolio',calc:'calcPanel',networth:'networthPanel',market:'marketPanel',compare:'comparePanel'};
 function navTo(k){ const [m,t]=k.split('/'); if(t) pfActiveTab=t; setMode(m); }
 function setMode(m){
-  if(!MODE_TITLE[m]) m='home';
+  if(!Object.prototype.hasOwnProperty.call(MODE_TITLE,m)) m='home'; // 只認自己的模式名稱，擋掉 constructor、__proto__
   if(appMode==='market'&&m!=='market'&&mktTimerId){ clearInterval(mktTimerId); mktTimerId=null; }
   if(appMode!==m) window.scrollTo(0,0);
   appMode=m; uiSave();
