@@ -72,7 +72,7 @@ function fwRisk(row,gross,tech){
   }
   if(posPct!=null){
     if(row.track==='satellite'&&posPct>THRESHOLDS.SAT_POSITION_MAX){ flags.position_oversized=true; reasons.push(`衛星單檔 ${posPct.toFixed(1)}% > 上限 ${THRESHOLDS.SAT_POSITION_MAX}%`); }
-    if(posPct>THRESHOLDS.SINGLE_STOCK_MAX){ flags.position_oversized=true; reasons.push(`單一持股 ${posPct.toFixed(1)}% > 上限 ${THRESHOLDS.SINGLE_STOCK_MAX}%`); }
+    if(posCap(row)&&posPct>THRESHOLDS.SINGLE_STOCK_MAX){ flags.position_oversized=true; reasons.push(`單一持股 ${posPct.toFixed(1)}% > 上限 ${THRESHOLDS.SINGLE_STOCK_MAX}%`); }
   }
   if(row.track==='satellite'&&row.plPct!=null&&row.plPct<THRESHOLDS.SAT_LOSS_ALERT&&flags.stop_loss_triggered){
     flags.discipline_violation=true;
@@ -90,7 +90,7 @@ function fwDiversification(c){
   const sectorW={};
   Object.entries(c.byInd).forEach(([k,v])=>{ sectorW[k]=v/g*100; });
   Object.entries(sectorW).forEach(([k,w])=>{
-    if(w>THRESHOLDS.SINGLE_SECTOR_MAX) flags.push(`產業超標：${k} ${w.toFixed(1)}% > ${THRESHOLDS.SINGLE_SECTOR_MAX}%`);
+    if(k!=='ETF'&&w>THRESHOLDS.SINGLE_SECTOR_MAX) flags.push(`產業超標：${k} ${w.toFixed(1)}% > ${THRESHOLDS.SINGLE_SECTOR_MAX}%`);
   });
   // 單一因子暴露：半導體/電子零組件/其他電子 視為同一「科技因子」
   const techKeys=Object.keys(sectorW).filter(k=>/半導體|電子|光電|電腦|通信|資訊|美股/.test(k));

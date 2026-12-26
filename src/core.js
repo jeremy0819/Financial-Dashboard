@@ -285,7 +285,7 @@ function pfNorm(t){ t=String(t||'').trim().toUpperCase().replace(/[^A-Z0-9.\-^]/
 // ─── SET MODE ────────────────────────────────────────────
 // 7 個內部模式歸成 4 組；同組頁面用次導覽切換（資產組把持股分頁攤平成同一層）
 const NAV_GROUP={home:'home',market:'home',stock:'stock',compare:'stock',portfolio:'assets',networth:'assets',calc:'calc'};
-const SUB_NAV={home:[['home','模型'],['market','市場']],stock:[['stock','個股分析'],['compare','雙股比較']],
+const SUB_NAV={home:[['home','儀表板'],['market','市場細節']],stock:[['stock','個股分析'],['compare','雙股比較']],
   assets:[['portfolio/holdings','持股'],['portfolio/health','健診'],['portfolio/cash','收支'],['portfolio/decisions','決策紀錄'],['networth','淨資產']]};
 const MODE_TITLE={home:'總覽',market:'市場',stock:'個股分析',compare:'雙股比較',portfolio:'我的持股',networth:'淨資產',calc:'試算'};
 const PANEL_OF={home:'homePanel',portfolio:'portfolio',calc:'calcPanel',networth:'networthPanel',market:'marketPanel',compare:'comparePanel'};
@@ -307,6 +307,7 @@ function setMode(m){
   document.getElementById('hTitle').textContent=title; document.title=title+'｜個人財務 OS';
   try{ history.replaceState(null,'','#'+(m==='portfolio'?key:m==='stock'&&curTicker&&curData?'stock/'+curTicker:m)); }catch(e){}
   if(res) renderHero();
+  LIVE.next=0;   // 換頁後馬上更新這一頁需要的標的
   ({home:renderHome,portfolio:renderPortfolio,calc:renderCalc,networth:renderNetworth,market:renderMarket,compare:renderComparePanel}[m]||(()=>{}))();
 }
 

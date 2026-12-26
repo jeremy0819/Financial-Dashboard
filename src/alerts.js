@@ -43,7 +43,7 @@ function renderAlerts(){
   const list=getAlerts(), perm=('Notification' in window)?Notification.permission:'denied';
   return H('價格警報')+(list.length?`<div class="mb-3">${list.map((a,i)=>`<div class="flex items-center gap-3 py-2 border-b border-slate-100"><input type="checkbox" ${a.enabled?'checked':''} onchange="alertToggle(${i},this.checked)" aria-label="啟用"><b>${esc(symName(a.ticker)||a.ticker)}</b><span>${a.type==='above'?'漲到':'跌到'} ${esc(a.targetPrice.toLocaleString())}</span>${alertHit(a)?'<span class="c-warn font-semibold">已觸及</span>':''}<button class="ml-auto c-mute" style="background:none;border:0;font-size:18px" onclick="alertDel(${i})" aria-label="刪除警報">×</button></div>`).join('')}</div>`:'')
     +`<div class="flex gap-2 flex-wrap"><input id="alertTicker" class="fld" style="width:96px" placeholder="代號" aria-label="警報代號"><select id="alertType" class="fld" style="width:84px" aria-label="警報方向"><option value="above">漲到</option><option value="below">跌到</option></select><input id="alertPrice" class="fld" style="width:104px" type="number" placeholder="價格" aria-label="警報價格"><button onclick="alertAdd()" class="btn">新增</button></div>
-    <p class="text-xs c-mute mt-2">以日收盤判斷，更新報價時檢查。${perm==='default'?'<button class="link" onclick="alertRequestPermission()">開啟瀏覽器通知</button>':''}</p>`;
+    <p class="text-xs c-mute mt-2">每次更新報價時檢查；接上盤中報價後會用即時價判斷。${perm==='default'?'<button class="link" onclick="alertRequestPermission()">開啟瀏覽器通知</button>':''}</p>`;
 }
 
 function alertAdd(){

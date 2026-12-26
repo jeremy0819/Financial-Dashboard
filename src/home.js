@@ -1,237 +1,159 @@
 // ─── home.js ─────────────────────────────────────────────
-// 總覽：把投資組合畫成一座可以轉動的量體模型，旁邊放今天的行情、待處理事項與新聞
-//   高度 = 占總資產比重；限高面 = 單一持股紀律上限；顏色 = 今日漲跌 / 總損益 / 紀律狀態
-//   軸測投影（平行投影），遠近不影響高度，所以高低可以直接比較
-// 依賴：core.js、analysis.js、portfolio.js（pfCompute, pfRefresh）、alerts.js、market.js
-// 不使用 3D 函式庫：canvas 2D 自己投影與排序，不需要額外的外部腳本
+// 總覽：即時儀表板。行情列 → 專家會診與大盤走勢 → 後續建議與資產配置 → 持股／觀察名單 → 新聞
+//   只顯示真實資料：沒有持股就看觀察名單與大盤，不放示範組合
+//   hmPaint() 只重畫內容有變的區塊，所以每次報價更新都可以直接呼叫
+// 依賴：core / live / analysis / portfolio / frameworks / alerts / market / networth / experts
 // ─────────────────────────────────────────────────────────
+const HM={loading:false,view:'',chart:null,chartKey:'',mode:'',last:{},plan:0};
 
-// 沒有持股時的示範組合（比重是虛構的，行情是真的）
-const HM_DEMO=[['2330.TW','台積電','core',.22],['0050.TW','元大台灣50','core',.18],['2881.TW','富邦金','core',.12],['1216.TW','統一','core',.10],['2379.TW','瑞昱','core',.06],
-  ['2454.TW','聯發科','satellite',.065],['3017.TW','奇鋐','satellite',.045],['3661.TW','世芯-KY','satellite',.04],['2327.TW','國巨','satellite',.03]].map(([t,name,track,w])=>({t,name,track,w}));
-const HM_DEMO_CASH=.14;
-const HM={yaw:.62,pitch:.56,color:'day',sel:null,hover:null,grow:0,hits:[],boxes:[],ro:null,raf:0,news:new Map(),loading:false};
-const hmCap=k=>k==='satellite'?THRESHOLDS.SAT_POSITION_MAX/100:THRESHOLDS.SINGLE_STOCK_MAX/100;
-const hmReduced=()=>window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches;
-
-// ─── 資料模型 ─────────────────────────────────────────────
-function hmModel(){
-  const demo=!PF.holdings.some(h=>h.shares>0), c=pfCompute();
-  let items,cash,waiting=0;
-  if(demo){ cash=HM_DEMO_CASH; items=HM_DEMO.map(d=>{ const q=pfPrices[d.t]||{}; return {...d,price:q.price??null,chg:q.chg??null,chgPct:q.chgPct??null,maDist:q.maDist??null,date:q.date||null,plPct:null,pl:null,value:null}; }); }
-  else { const g=c.gross||1, held=c.rows.filter(r=>r.shares>0&&r.t); waiting=held.filter(r=>r.value==null).length; cash=c.byTrack.defense/g;
-    const m=new Map(); held.filter(r=>r.value!=null&&r.track!=='defense').forEach(r=>{ const o=m.get(r.t+r.track); if(o){ o.value+=r.value; o.w=o.value/g; o.pl=(o.pl||0)+(r.pl||0); } else m.set(r.t+r.track,{...r,w:r.value/g}); });
-    cash=c.cash/g+held.filter(r=>r.track==='defense'&&r.value!=null).reduce((s,r)=>s+r.value/g,0); items=[...m.values()]; }
-  items.forEach(i=>{ i.over=i.w>hmCap(i.track); i.stop=i.track==='satellite'&&stopLossLight(i.maDist).signal==='red'; i.near=i.track==='satellite'&&stopLossLight(i.maDist).signal==='yellow'; });
-  items.sort((a,b)=>b.w-a.w);
-  return {demo,items,cash,c,waiting,date:items.map(i=>i.date).filter(Boolean).sort().pop()||null};
+// ─── 清單：持股 + 觀察名單（存在 UI_KEY，隨備份走）──────────
+const WATCH0=['2330.TW','0050.TW','2454.TW','2308.TW','2317.TW','2881.TW'], WATCH_MAX=20;
+function watchGet(){ const w=lsGet(UI_KEY,{}).watch; return Array.isArray(w)?[...new Set(w.map(pfNorm).filter(Boolean))].slice(0,WATCH_MAX):WATCH0; }
+function watchToggle(t){
+  t=pfNorm(t); if(!t) return; const w=watchGet(), on=w.includes(t); if(!on&&w.length>=WATCH_MAX) return toast(`觀察名單最多 ${WATCH_MAX} 檔`,'warn');
+  uiSave({watch:on?w.filter(x=>x!==t):[...w,t]}); toast(on?'已從觀察名單移除':'已加入觀察名單');
+  if(appMode==='home'){ hmPaint(); if(!on) hmLoad(); } else if(appMode==='stock') renderHero();
 }
-
-// 今天要注意：依嚴重度排序，每一條都能點進去處理
-function hmTodos(M){
-  const out=[], add=(tone,b,s,go)=>out.push({tone,b,s,go}), P=x=>(x*100).toFixed(1)+'%', sel=t=>`hmSelect('${esc(t)}')`;
-  M.items.filter(i=>i.stop).forEach(i=>add('bad',`${i.name} 跌破月線 ${Math.abs(i.maDist).toFixed(1)}%`,'衛星倉紀律：分批出場',sel(i.t)));
-  if(!M.demo) getAlerts().filter(alertHit).forEach(a=>add('bad',`${symName(a.ticker)||a.ticker} ${a.type==='above'?'漲到':'跌到'}你設的 ${a.targetPrice.toLocaleString()}`,`收盤 ${pfPrices[a.ticker].price.toLocaleString()}`,`quickRun('${esc(a.ticker)}')`));
-  M.items.filter(i=>i.over).forEach(i=>add('warn',`${i.name} 占 ${P(i.w)}，超過 ${P(hmCap(i.track)).replace('.0','')} 上限`,'模型裡穿出限高面的部分',sel(i.t)));
-  M.items.filter(i=>Math.abs(i.chgPct||0)>=5).forEach(i=>add('warn',`${i.name} 單日 ${sgn(i.chgPct,1,'%')}`,'看看發生什麼事',sel(i.t)));
-  if((M.items.length||M.cash)&&M.cash<.15) add('warn',`現金 ${P(M.cash)}，低於 15%`,'市場修正時能動用的錢偏少',"navTo('portfolio/holdings')");
-  if(!M.demo&&!getNWData().some(s=>s.ym===nwYm()&&nwAssets(s)>0)) add('na','這個月的淨資產還沒記','大約一分鐘',"setMode('networth')");
-  const T=mktTempData&&calcMktTemp(mktTempData); if(T&&T.score>=70) add('warn',`台股溫度 ${T.score}，偏熱`,T.level.advice,"setMode('market')");
-  return out;
+const heldList=()=>[...new Set(PF.holdings.filter(h=>h.ticker&&h.shares>0).map(h=>h.ticker))];
+function hmList(){ return [...new Set([...heldList(),...watchGet()])].map(t=>({t,name:symName(t)||t,held:heldList().includes(t)})); }
+function hmCompute(){ // 沒有持股時，用使用者填的可投入金額試算配置
+  const c=pfCompute(); if(c.gross>0) return c; const g=Math.max(0,+lsGet(UI_KEY,{}).plan||0); return {...c,gross:g,byTrack:{core:0,satellite:0,defense:g},planning:true};
 }
 
 // ─── 版面 ────────────────────────────────────────────────
 function renderHome(){
   const el=document.getElementById('homePanel');
-  if(!document.getElementById('scene')){
+  if(!document.getElementById('hmGrid')){
     el.innerHTML=`<div class="ribbon" id="hmRibbon" aria-label="最新行情"></div>
-      <div class="home"><section class="stage" aria-label="投資組合模型">
-        <canvas id="scene" tabindex="0" role="img"></canvas>
-        <div class="stage-top"><div class="total" id="hmTotal"></div><div class="seg" id="hmSeg" role="group" aria-label="模型顏色代表"></div></div>
-        <div class="stage-bot"><div class="key" id="hmKey"></div><span class="hidden sm:inline">拖曳旋轉，點建物看細節</span></div>
-      </section><aside class="side" id="hmSide" aria-live="polite"></aside></div>`;
-    hmBind();
+      <div class="dash" id="hmGrid">
+        <div class="dash-top"><div id="hmTotal"></div><div id="hmLive" class="no-print"></div></div>
+        <div class="board b2"><section class="sheet" id="hmExperts" aria-label="專家會診"></section>
+          <section class="sheet hm-ch"><div id="hmChartHead"></div><div class="hm-cv"><canvas id="cvHome" role="img" aria-label="加權指數走勢"></canvas></div><div id="hmChartFoot"></div></section></div>
+        <div class="board b2 flip"><section class="sheet" id="hmAdvice" aria-label="後續建議"></section><section class="sheet" id="hmAlloc" aria-label="資產配置"></section></div>
+        <section class="sheet hm-list" id="hmTable" aria-label="持股與觀察名單"></section>
+        <section class="sheet" id="hmNews" aria-label="相關新聞"></section>
+        <p class="foot">行情：FinMind 日收盤${'、'}Fugle 盤中（選用）。專家看法是固定規則推算，不是真人或 AI 的意見。僅供參考，非投資建議</p>
+      </div>`;
+    HM.chart=killChart(HM.chart); HM.chartKey='';
   }
-  hmPalette(); hmUpdate(); hmRibbon();
-  if(!HM.grow) hmGrow();
-  hmLoad();
+  hmPaint(); hmLoad();
+}
+// 只在內容改變時更新；保留鍵盤焦點，正在輸入時不動
+function hmPut(id,html){
+  const e=document.getElementById(id); if(!e||e._h===html) return; const a=document.activeElement, inside=e.contains(a);
+  if(inside&&a.tagName==='INPUT') return; const f=x=>[...x.querySelectorAll('button,a,input')], i=inside?f(e).indexOf(a):-1;
+  e._h=html; e.innerHTML=html; if(i>=0){ const n=f(e)[i]; if(n) n.focus({preventScroll:true}); }
 }
 async function hmLoad(){
-  if(HM.loading) return; HM.loading=true;
-  const M=hmModel(), list=(M.demo?HM_DEMO.map(d=>d.t):PF.holdings.filter(h=>h.shares>0).map(h=>h.ticker)), late=()=>{ if(appMode==='home') hmUpdate(); };
+  if(HM.loading) return; HM.loading=true; const late=()=>{ if(appMode==='home') hmPaint(); }, list=hmList().map(x=>x.t);
   try{
-    await Promise.all([ pfRefresh(list).then(()=>{ late(); checkAlerts(); }),
-      fetchMarketIndicators().catch(()=>null).then(()=>{ if(appMode==='home'){ hmRibbon(); hmUpdate(); } }), fetchMktData().then(()=>{ if(appMode==='home') hmRibbon(); }) ]);
-    await hmNewsLoad(hmModel().items.slice(0,3).map(i=>i.t)); late();
-  }finally{ HM.loading=false; if(appMode==='home'){ hmRibbon(); hmUpdate(); } }
+    await Promise.all([ pfRefresh(list).then(()=>{ late(); checkAlerts(); }), fetchMarketIndicators().then(late).catch(()=>{}), fetchMktData().then(late), fetchMacro().then(late).catch(()=>{}) ]);
+    for(let i=0;i<list.length;i+=2){ await Promise.all(list.slice(i,i+2).map(t=>fetchFacts(t).catch(()=>null))); late(); }
+    await newsLoad(list.slice(0,6));
+  }finally{ HM.loading=false; late(); }
 }
-function hmRibbon(){
-  const el=document.getElementById('hmRibbon'); if(!el) return; const m=mktTempData||{}, k=mktCache||{}, T=mktTempData&&calcMktTemp(mktTempData), wait=HM.loading?'…':'—';
-  const twd=+(k.fx&&k.fx.rates&&k.fx.rates.TWD), btc=(k.crypto&&k.crypto.bitcoin)||{}, fg=+(k.fg&&k.fg.data&&k.fg.data[0]&&k.fg.data[0].value);
-  const it=(l,v,e,c)=>`<button onclick="setMode('market')"><span>${l}</span><b>${v}</b>${e?`<em class="${c||''}">${e}</em>`:''}</button>`;
-  el.innerHTML=it('加權指數'+(m.date?' '+esc(fmtDate(m.date)):''),m.taiex?Math.round(m.taiex).toLocaleString():wait,m.taiex?sgn(m.taiexPct,2,'%'):'',upCls(m.taiexPct))
-    +it('三大法人買賣超',m.instNet!=null?sgn(m.instNet,0)+' 億':wait,m.instNet5!=null?'五日 '+sgn(m.instNet5,0):'','c-mute')
-    +it('台股溫度',T?T.score:wait,T?T.level.label:'','c-flat')
-    +it('美元',twd?twd.toFixed(2):wait,twd?'台幣':'','c-mute')
-    +it('比特幣',btc.usd?'$'+Math.round(btc.usd).toLocaleString():wait,btc.usd?sgn(+btc.usd_24h_change||+btc.twd_24h_change,1,'%'):'',upCls(+btc.usd_24h_change||+btc.twd_24h_change))
-    +it('加密市場情緒',Number.isFinite(fg)?fg:wait,Number.isFinite(fg)?(fg<25?'極度恐懼':fg<45?'恐懼':fg<=55?'中性':fg<=75?'貪婪':'極度貪婪'):'','c-flat');
-}
-function hmUpdate(){
-  const M=HM.M=hmModel(); if(HM.sel&&!M.items.some(i=>i.t===HM.sel)) HM.sel=null;
-  const c=M.c, tot=document.getElementById('hmTotal'); if(!tot) return;
-  tot.innerHTML=M.demo?`<span>示範組合，比重為虛構</span><b style="font-size:30px;font-weight:700">看懂你的配置</b>`
-    :`<span>總資產${M.date?'，'+esc(M.date)+' 收盤':''}</span><b>${Math.round(c.gross).toLocaleString()}</b><em class="${upCls(c.dayPL)}">今日 ${sgn(c.dayPL,0)}　${sgn(c.dayPct,2,'%')}</em>`;
-  const miss=M.demo?M.items.filter(i=>i.price==null).length:M.waiting;   // FinMind 限流時會缺幾檔：說清楚缺多少，並給重試
-  if(miss) tot.innerHTML+=`<span class="c-warn" style="pointer-events:auto">${HM.loading?`還有 ${miss} 檔在等報價`:`${miss} 檔沒抓到報價${M.demo?'':'，未計入總額'} <button class="link" onclick="hmLoad()">再試一次</button>`}</span>`;
-  const seg=[['day','今日'],...(M.items.some(i=>i.plPct!=null)?[['pl','總損益']]:[]),['rule','紀律']]; if(!seg.some(s=>s[0]===HM.color)) HM.color='day';
-  document.getElementById('hmSeg').innerHTML=seg.map(([k,l])=>`<button class="${k===HM.color?'on':''}" aria-pressed="${k===HM.color}" onclick="hmColor('${k}')">${l}</button>`).join('');
-  const sw=(v,l)=>`<span><i style="background:${v}"></i>${l}</span>`;
-  document.getElementById('hmKey').innerHTML=(HM.color==='rule'?sw('var(--good)','符合紀律')+sw('var(--warn)','接近月線或超過上限')+sw('var(--bad)','跌破月線'):sw('var(--up)',HM.color==='day'?'漲':'賺')+sw('var(--down)',HM.color==='day'?'跌':'賠'))+'<span>高度為占總資產比重</span>';
-  hmSide(); hmLayout(); hmDraw();
-  document.getElementById('scene').setAttribute('aria-label',`${M.demo?'示範組合':'投資組合'}模型：${M.items.map(i=>`${i.name} ${(i.w*100).toFixed(1)}%`).join('、')}、現金 ${(M.cash*100).toFixed(1)}%`);
-}
-function hmColor(k){ HM.color=k; hmUpdate(); }
-
-// ─── 側欄 ────────────────────────────────────────────────
-function hmNewsHTML(rows){ return `<ul class="news">${rows.map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}<small>${n.name?esc(n.name)+'，':''}${esc(n.source)}，${esc(n.when)}</small></a></li>`).join('')}</ul>`; }
-function hmSide(){
-  const el=document.getElementById('hmSide'), M=HM.M; if(!el) return;
-  if(HM.sel){ el.innerHTML=hmDetail(M.items.find(i=>i.t===HM.sel),M); return; }
-  const todos=hmTodos(M), news=M.items.slice(0,3).flatMap(i=>(HM.news.get(i.t)||[]).slice(0,2).map(n=>({...n,name:i.name}))).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5);
-  el.innerHTML=(M.demo?`<div><h2>${PF.holdings.length?'清單有了，還差股數':'換成你的持股'}</h2><p class="c-flat" style="margin:0 0 12px">${PF.holdings.length?'填入股數，模型就會改成你的配置。':'現在看到的是示範。填入代號與股數，模型就會變成你的配置，資料只存在這台裝置。'}</p><button class="btn pri" onclick="navTo('portfolio/holdings')">${PF.holdings.length?'去填股數':'輸入持股'}</button></div>`:'')
-    +`<section><h2>今天要注意${M.demo?'<span class="src">示範</span>':''}</h2>${todos.length?`<ul class="todo">${todos.slice(0,HM.all?99:5).map(t=>`<li><button onclick="${t.go}">${dot(t.tone)}<span><b>${esc(t.b)}</b><small>${esc(t.s)}</small></span></button></li>`).join('')}</ul>${todos.length>5&&!HM.all?`<button class="link" onclick="HM.all=true;hmSide()">再看 ${todos.length-5} 項</button>`:''}`:'<p class="c-flat" style="margin:0">沒有需要處理的事。</p>'}</section>`
-    +`<section><h2>持股<span class="src">占比　今日</span></h2><ul class="rows">${M.items.map(i=>`<li><button data-t="${esc(i.t)}" onclick="hmSelect('${esc(i.t)}')"><b>${esc(i.name||i.t)}</b><span>${(i.w*100).toFixed(1)}%</span><span class="${upCls(i.chgPct)}">${sgn(i.chgPct,2,'%')}</span></button></li>`).join('')}<li><button onclick="navTo('portfolio/holdings')"><b>現金</b><span>${(M.cash*100).toFixed(1)}%</span><span></span></button></li></ul></section>`
-    +(news.length?`<section><h2>持股新聞</h2>${hmNewsHTML(news)}</section>`:'')
-    +'<p class="src" style="white-space:normal;margin:0">行情為 FinMind 日收盤，非盤中即時。僅供參考，非投資建議</p>';
-}
-function hmDetail(i,M){
-  const q=pfPrices[i.t]||{}, x=HM.extra&&HM.extra.t===i.t?HM.extra:{}, kv=(a,b,c)=>`<div><dt>${a}</dt><dd class="${c||''}">${b}</dd></div>`, news=HM.news.get(i.t), rows=[];
-  if(i.stop) rows.push(['bad',`低於月線 ${Math.abs(i.maDist).toFixed(1)}%，衛星倉紀律是分批出場`]); else if(i.near) rows.push(['warn','在月線附近，留意停損']);
-  if(i.over) rows.push(['warn',`超過 ${(hmCap(i.track)*100)}% 上限 ${((i.w-hmCap(i.track))*100).toFixed(1)} 個百分點${i.value?'，約 NT$'+Math.round((i.w-hmCap(i.track))*M.c.gross).toLocaleString():''}`]);
-  return `<div><button class="link" onclick="hmSelect(null)">回到全部持股</button></div>
-    <section><h2 style="margin:0">${esc(i.name||i.t)}<span class="src">${esc(i.t)}　${TRACKS[i.track].label}</span></h2>
-      <div class="quote"><b>${i.price!=null?i.price.toLocaleString():'—'}</b><span class="${upCls(i.chg)}">${sgn(i.chg,2)}　${sgn(i.chgPct,2,'%')}</span></div>
-      ${q.closes?sparkSVG(q.closes,q.mas,320,72):''}<p class="src" style="margin:4px 0 0">${q.date?esc(q.date)+' 收盤，近 60 個交易日，虛線為月線':''}</p></section>
-    ${rows.length?`<ul class="todo">${rows.map(([t,s])=>`<li style="display:grid;grid-template-columns:9px 1fr;gap:10px;align-items:baseline;padding:5px 0">${dot(t)}<span>${esc(s)}</span></li>`).join('')}</ul>`:''}
-    <dl class="kv">${kv('占比',(i.w*100).toFixed(1)+'%')}${kv('距月線',sgn(i.maDist,1,'%'),upCls(i.maDist))}${i.value!=null?kv('市值',Math.round(i.value).toLocaleString()):''}${i.plPct!=null?kv('損益',sgn(i.plPct,1,'%'),upCls(i.plPct)):''}${isTWt(i.t)?kv('本益比',x.per?x.per+' 倍':x.done?'—':'…')+kv('外資五日',x.inst!=null?sgn(x.inst,0)+' 張':x.done?'—':'…',upCls(x.inst)):''}</dl>
-    <div class="flex gap-2 flex-wrap"><button class="btn pri" onclick="quickRun('${esc(i.t)}')">完整分析</button><button class="btn" onclick="hmAlert('${esc(i.t)}')">設價格警報</button></div>
-    ${isTWt(i.t)?`<section><h2>新聞</h2>${!news?'<p class="c-mute" style="margin:0">讀取中</p>':news.length?hmNewsHTML(news.slice(0,6)):'<p class="c-mute" style="margin:0">這幾天沒有相關新聞。</p>'}</section>`:''}
-    <p class="src" style="white-space:normal;margin:0">僅供參考，非投資建議</p>`;
-}
-async function hmSelect(t){
-  HM.sel=t||null; hmSide(); hmDraw(); if(!t) return;
-  const side=document.getElementById('hmSide'), top=side.getBoundingClientRect().top; if(window.innerWidth<=900&&top>window.innerHeight-300) window.scrollBy({top:top-window.innerHeight+380,behavior:hmReduced()?'auto':'smooth'});
-  if(!isTWt(t)) return; const id=t.replace(/\.TWO?$/,'');
-  const [per,inst]=await Promise.all([fmGet('TaiwanStockPER',id,daysAgo(12),{silent:true}),fmGet('TaiwanStockInstitutionalInvestorsBuySell',id,daysAgo(12),{silent:true}),hmNewsLoad([t])]);
-  const f=inst.filter(r=>r.name==='Foreign_Investor').sort((a,b)=>a.date<b.date?-1:1).slice(-5), p=per.length?+per[per.length-1].PER:0;
-  HM.extra={t,done:true,per:p>0?p:null,inst:f.length?Math.round(f.reduce((s,r)=>s+(r.buy-r.sell),0)/1000):null};
-  if(HM.sel===t&&appMode==='home') hmSide();
-}
-function hmAlert(t){ pfActiveTab='holdings'; if(!PF.holdings.length){ pfQuickAdd(t); } else setMode('portfolio'); const e=document.getElementById('alertTicker'); if(e){ e.value=t; e.scrollIntoView({block:'center'}); document.getElementById('alertPrice').focus(); } }
-
-// 新聞：FinMind 一次只給一天，今天不夠就往前找，最多三天；只收 http(s) 連結，排除論壇貼文
-async function hmNewsLoad(list){
-  await Promise.all(list.filter(isTWt).map(async t=>{
-    const had=HM.news.get(t); if(had&&Date.now()-had.at<15*60000) return;
-    const id=t.replace(/\.TWO?$/,''), out=[], seen=new Set();
-    for(let d=0;d<3&&out.length<3;d++){
-      (await fmGet('TaiwanStockNews',id,daysAgo(d),{silent:true})).sort((a,b)=>a.date<b.date?1:-1).forEach(n=>{
-        const src=String(n.source||''), title=String(n.title||'').replace(new RegExp('\\s*[-–|｜]\\s*'+src.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\s*$'),'').trim(), key=title.slice(0,18);
-        if(!/^https?:\/\//.test(n.link||'')||!title||/爆料同學會/.test(n.title)||seen.has(key)||seen.has(n.link)) return; seen.add(key); seen.add(n.link);
-        out.push({title,link:n.link,source:src,date:String(n.date),when:String(n.date).slice(5,16).replace('-','/')}); }); }
-    out.at=Date.now(); HM.news.set(t,out);
-  }));
-}
-
-// ─── 3D：量體配置 ─────────────────────────────────────────
-// 街廓：核心倉在左，衛星倉在右後，現金在右前；每檔基地同樣是 1×1，所以體積差異只來自高度
-function hmLayout(){
-  const M=HM.M, G=.55, PAD=.45, S2=1.5, grid=n=>{ const c=Math.max(1,Math.ceil(Math.sqrt(n))); return [c,Math.max(1,Math.ceil(n/c))]; }, len=n=>n+(n-1)*G+PAD*2;
-  const dist=[['core',M.items.filter(i=>i.track==='core')],['satellite',M.items.filter(i=>i.track==='satellite')],['defense',[{t:'_cash',name:'現金',track:'defense',w:M.cash}]]].map(([k,list])=>{ const [c,r]=grid(list.length); return {k,list,c,r,w:len(c),d:len(r)}; });
-  const [A,B,C]=dist, S=.9, rw=Math.max(B.w,C.w), rd=B.d+S2+C.d, D=Math.max(A.d,rd), W=A.w+S+rw;
-  A.x=-W/2; A.z=-A.d/2; B.x=-W/2+A.w+S; B.z=-rd/2; C.x=W/2-C.w; C.z=B.z+B.d+S2;   // 現金最矮，放前排才不會擋住衛星倉
-  const top=Math.max(.24,...M.items.map(i=>i.w),M.cash); HM.hs=3.5/top;
-  HM.dist=dist; HM.site={w:W+1.5,d:D+1.5}; HM.R=Math.hypot(W+1.5,D+1.5)/2;
-  dist.forEach(b=>{ b.boxes=b.list.map((i,n)=>({i,x:b.x+PAD+(n%b.c)*(1+G),z:b.z+PAD+Math.floor(n/b.c)*(1+G),h:Math.max(.03,i.w*HM.hs),n})); });
-}
-function hmPalette(){ HM.pal=Object.fromEntries(['paper','surface','ink','ink-2','ink-3','line','line-2','accent','good','warn','bad','up','down','mass','mass-line','shadow'].map(k=>[k,cv(k)])); HM.dark=document.documentElement.classList.contains('dark'); }
-const hmRGB=h=>{ h=h.replace('#',''); return [0,2,4].map(k=>parseInt(h.slice(k,k+2),16)); };
-function hmMix(a,b,t){ const x=hmRGB(a), y=hmRGB(b); return '#'+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,'0')).join(''); }
-function hmTint(i){
-  const P=HM.pal; if(i.t==='_cash') return P.mass;
-  if(HM.color==='rule') return hmMix(P.mass,i.stop?P.bad:i.over||i.near?P.warn:P.good,.72);
-  const v=HM.color==='pl'?i.plPct:i.chgPct, full=HM.color==='pl'?30:5; if(v==null||Math.abs(v)<.005) return P.mass;
-  return hmMix(P.mass,v>0?P.up:P.down,.14+.76*Math.pow(Math.min(1,Math.abs(v)/full),.8));
-}
-
-// ─── 3D：投影與繪製 ───────────────────────────────────────
-function hmGrow(){
-  if(hmReduced()){ HM.grow=1; return hmDraw(); }
-  const t0=performance.now(), y1=HM.yaw, step=t=>{ const k=Math.min(1,(t-t0)/900), e=1-Math.pow(1-k,3); HM.grow=Math.max(.01,e); HM.yaw=y1-.28*(1-e); hmDraw(); if(k<1) requestAnimationFrame(step); }; requestAnimationFrame(step);
-}
-function hmDraw(){ cancelAnimationFrame(HM.raf); HM.raf=requestAnimationFrame(hmPaint); }
+function hmGaps(){ const m=mktTempData||{}, M=factsAll()._macro||{}; return !m.taiex||m.instNet==null||m.pePctile==null||m.marginChg20==null||!M.fx||!M.bond||!M.spx||!M.sox||hmList().some(x=>(pfPrices[x.t]||{}).price==null); }
 function hmPaint(){
-  const cv0=document.getElementById('scene'); if(!cv0||!HM.M||!HM.dist||appMode!=='home') return;
-  const box=cv0.parentElement.getBoundingClientRect(), W=box.width, Hh=box.height, dpr=Math.min(2,window.devicePixelRatio||1); if(!W||!Hh) return;
-  if(cv0.width!==Math.round(W*dpr)||cv0.height!==Math.round(Hh*dpr)){ cv0.width=Math.round(W*dpr); cv0.height=Math.round(Hh*dpr); }
-  const x=cv0.getContext('2d'), P=HM.pal, small=W<560; x.setTransform(dpr,0,0,dpr,0,0); x.clearRect(0,0,W,Hh);
-  const cy=Math.cos(HM.yaw), sy=Math.sin(HM.yaw), sp=Math.sin(HM.pitch), cp=Math.cos(HM.pitch), topPad=small?104:112, botPad=small?48:52;
-  const S=Math.min((W-(small?8:60))/(2*HM.R*.97),(Hh-topPad-botPad)/(2*HM.R*sp*.92+3.5*cp*.8)), ox=W/2, used=[], need=S*(2*HM.R*sp*.92+3.5*cp*.8), oy=Hh-botPad-HM.R*sp*S*.92-Math.max(0,Hh-topPad-botPad-need)/2;
-  const pr=(a,y,b)=>[ox+S*(a*cy-b*sy), oy+S*((a*sy+b*cy)*sp-y*cp)];
-  const poly=(pts,f,s,lw)=>{ x.beginPath(); pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1])); x.closePath(); if(f){ x.fillStyle=f; x.fill(); } if(s){ x.strokeStyle=s; x.lineWidth=lw||1; x.stroke(); } };
-  const rect=(a,b,w,d,y)=>[pr(a,y,b),pr(a+w,y,b),pr(a+w,y,b+d),pr(a,y,b+d)];
-  const line=(p,q,s,lw,dash)=>{ x.beginPath(); x.setLineDash(dash||[]); x.moveTo(...p); x.lineTo(...q); x.strokeStyle=s; x.lineWidth=lw||1; x.stroke(); x.setLineDash([]); };
-  // 基地：方格網 + 建築線
-  const s=HM.site, gx=-s.w/2, gz=-s.d/2; poly(rect(gx,gz,s.w,s.d,0),hmMix(P.paper,P.surface,HM.dark?.35:.5),null);
-  for(let a=gx;a<=gx+s.w+.001;a+=s.w/Math.round(s.w)) line(pr(a,0,gz),pr(a,0,gz+s.d),P['line-2'],.75); for(let b=gz;b<=gz+s.d+.001;b+=s.d/Math.round(s.d)) line(pr(gx,0,b),pr(gx+s.w,0,b),P['line-2'],.75);
-  x.setLineDash([14,4,2,4]); poly(rect(gx,gz,s.w,s.d,0),null,P['ink-3'],1); x.setLineDash([]);
-  // 街廓底板 + 沿邊的平面註記
-  HM.dist.forEach(b=>{ if(!b.list.length&&b.k!=='defense') return; poly(rect(b.x,b.z,b.w,b.d,0),P.surface,P.line,1); });
-  // 日照陰影：一次填滿，重疊處不會變深
-  x.beginPath(); const lx=.42, lz=-.3;
-  HM.dist.forEach(b=>b.boxes.forEach(k=>{ const h=k.h*HM.grow, q=[[k.x,k.z],[k.x+1,k.z],[k.x+1,k.z+1],[k.x,k.z+1]], pts=hmHull([...q,...q.map(([a,c])=>[a+h*lx,c+h*lz])]).map(([a,c])=>pr(a,0,c)); let ar=0; pts.forEach((p,i)=>{ const n=pts[(i+1)%pts.length]; ar+=p[0]*n[1]-n[0]*p[1]; }); if(ar<0) pts.reverse(); pts.forEach((p,i)=>i?x.lineTo(...p):x.moveTo(...p)); x.closePath(); })); x.fillStyle=P.shadow; x.fill();
-  // 街廓名稱畫在地面上，永遠選朝向觀看者的那一邊
-  HM.dist.forEach(b=>{ if(!b.list.length) return; const E=[[[b.x,b.z+b.d],[1,0],[0,1],b.w],[[b.x+b.w,b.z+b.d],[0,-1],[1,0],b.d],[[b.x+b.w,b.z],[-1,0],[0,-1],b.w],[[b.x,b.z],[0,1],[-1,0],b.d]];
-    const e=E.map(q=>({q,s:q[2][0]*sy+q[2][1]*cy})).sort((m,n)=>n.s-m.s)[0].q, o=pr(e[0][0]+e[2][0]*.12,0,e[0][1]+e[2][1]*.12), u=pr(e[0][0]+e[2][0]*.12+e[1][0],0,e[0][1]+e[2][1]*.12+e[1][1]), v=pr(e[0][0]+e[2][0]*1.12,0,e[0][1]+e[2][1]*1.12);
-    const px=S*.36, sum=b.list.reduce((t,i)=>t+i.w,0); x.save(); x.transform((u[0]-o[0])/S,(u[1]-o[1])/S,(v[0]-o[0])/S,(v[1]-o[1])/S,o[0],o[1]); x.font=`700 ${px}px 'Barlow Semi Condensed','Noto Sans TC',sans-serif`; x.textBaseline='top'; x.fillStyle=P['ink-2']; x.fillText(`${b.k==='core'?'核心倉':b.k==='satellite'?'衛星倉':'現金'} ${(sum*100).toFixed(0)}%`,0,0); x.restore(); });
-  // 量體：依視線方向決定街廓先後，每個街廓內「限高面以下 → 限高面 → 限高面以上」
-  const [A,B,C]=HM.dist, right=cy>0?[B,C]:[C,B], order=sy>0?[A,...right]:[...right,A], labels=[], caps=[]; HM.hits=[];
-  const block=(k,y0,y1,tint,hot,hatch)=>{ const X=k.x,Z=k.z, edge=hot?P.ink:HM.dark?hmMix(tint,'#ffffff',.45):hmMix(tint,P.ink,.38), lw=hot?2:1, out=[];
-    const f1=cy>0?[[X,Z+1],[X+1,Z+1]]:[[X+1,Z],[X,Z]], f2=sy>0?[[X+1,Z+1],[X+1,Z]]:[[X,Z],[X,Z+1]], wall=([p,q])=>[pr(p[0],y0,p[1]),pr(q[0],y0,q[1]),pr(q[0],y1,q[1]),pr(p[0],y1,p[1])];
-    const w1=wall(f1), w2=wall(f2), t=rect(X,Z,1,1,y1); poly(w1,HM.dark?hmMix(tint,'#04142a',.12):tint,edge,lw); poly(w2,HM.dark?hmMix(tint,'#04142a',.36):hmMix(tint,P.ink,.17),edge,lw); if(hatch) [w1,w2].forEach(w=>hmHatch(x,w,P.ink));
-    poly(t,HM.dark?hmMix(tint,'#ffffff',.2):hmMix(tint,'#ffffff',.42),edge,lw); return [w1,w2,t]; };
-  order.forEach(b=>{ if(!b.list.length) return; const cap=b.k==='defense'?null:hmCap(b.k)*HM.hs, bs=b.boxes.slice().sort((m,n)=>(m.x*sy+m.z*cy)-(n.x*sy+n.z*cy)), sel=k=>k.i.t===HM.sel||k.i.t===HM.hover;
-    bs.forEach(k=>{ const h=k.h*HM.grow, y1=cap?Math.min(h,cap):h; HM.hits.push({t:k.i.t,polys:block(k,0,y1,hmTint(k.i),sel(k))}); labels.push({k,p:pr(k.x+.5,h,k.z+.5)}); });
-    if(cap&&HM.grow>.98){ const r=rect(b.x,b.z,b.w,b.d,cap); poly(r,alpha(P.accent,HM.dark?.13:.1),null); x.setLineDash([7,4]); poly(r,null,P.accent,1.2); x.setLineDash([]);
-      const l=r.slice().sort((m,n)=>m[0]-n[0])[0]; caps.push([l,`上限 ${hmCap(b.k)*100}%`]); }
-    else if(b.k==='defense'){ const k=b.boxes[0], y=.15*HM.hs; if(HM.M.cash<.15&&HM.grow>.98){ const t=rect(k.x,k.z,1,1,y); x.setLineDash([4,3]); poly(t,null,P.accent,1.2); t.forEach((p,n)=>line(p,rect(k.x,k.z,1,1,k.h)[n],P.accent,1.2,[4,3])); x.setLineDash([]); labels[labels.length-1].p=pr(k.x+.5,y,k.z+.5); } }
-    if(cap) bs.forEach(k=>{ const h=k.h*HM.grow; if(h>cap) HM.hits.push({t:k.i.t,polys:block(k,cap,h,hmTint(k.i),sel(k),true)}); }); });
-  // 引線標註：近的優先，重疊就往上讓
-  if(HM.grow<.98) return; x.textBaseline='top';
-  caps.forEach(([l,t])=>{ const fs=small?11.5:13; x.font=`600 ${fs}px 'Barlow Semi Condensed','Noto Sans TC',sans-serif`; const w=x.measureText(t).width+6, X=Math.max(2,l[0]-w-(small?2:12)), Y=l[1]-fs*.7; if(!small) line([X+w,l[1]],l,P.accent,1.2); x.fillStyle=alpha(P.paper,.86); x.fillRect(X,Y,w,fs*1.35); x.fillStyle=P.accent; x.fillText(t,X+3,Y+1); used.push([X,Y,X+w,Y+fs*1.35]); });
-  x.textAlign='center';
-  labels.sort((m,n)=>(n.k.i.t===HM.sel)-(m.k.i.t===HM.sel)||n.p[1]-m.p[1]).forEach(({k,p})=>{ const i=k.i, on=i.t===HM.sel||i.t===HM.hover, fs=small?12:13.5, val=i.t==='_cash'?(HM.M.cash<.15?'目標 15%':''):HM.color==='pl'?sgn(i.plPct,1,'%'):HM.color==='rule'?(i.w*100).toFixed(1)+'%':sgn(i.chgPct,1,'%'), name=i.name||i.t;
-    x.font=`600 ${fs}px 'Barlow Semi Condensed','Noto Sans TC',sans-serif`; const w=Math.max(x.measureText(name).width,x.measureText(val).width)+8, h=val?fs*2.3:fs*1.25; let y=p[1]-(small?8:12);
-    for(let n=0;n<14;n++){ const hit=used.find(r=>p[0]-w/2<r[2]&&p[0]+w/2>r[0]&&y-h<r[3]&&y>r[1]); if(!hit) break; y=hit[1]-2; }
-    if(y-h<(small?70:60)&&!on) y=Math.max(y,h+4); used.push([p[0]-w/2,y-h,p[0]+w/2,y]); const cx=Math.min(W-w/2-2,Math.max(w/2+2,p[0])); line(p,[p[0],y],P['ink-3'],1);
-    x.fillStyle=alpha(on?P.ink:P.surface,on?1:.86); x.fillRect(cx-w/2,y-h,w,h); x.fillStyle=on?P.paper:P.ink; x.textBaseline='top'; x.fillText(name,cx,y-h+1); if(val){ x.font=`500 ${fs-.5}px 'Barlow Semi Condensed','Noto Sans TC',sans-serif`; const v=HM.color==='pl'?i.plPct:i.chgPct; x.fillStyle=on?P.paper:i.t==='_cash'?P.accent:HM.color==='rule'?P['ink-2']:v>0?P.up:v<0?P.down:P['ink-2']; x.fillText(val,cx,y-h+1+fs*1.12); } });
-  x.textAlign='left';
+  if(!document.getElementById('hmGrid')) return; const c=hmCompute(), A=allocPlan(c), rows=hmRows(c);
+  hmPut('hmRibbon',hmRibbon()); hmPut('hmTotal',hmTotal(c)); hmPut('hmLive',liveBadge());
+  hmPut('hmExperts',hmExperts(c)); hmChart();
+  hmPut('hmAdvice',hmAdvice(c,A,rows)); hmPut('hmAlloc',hmAlloc(c,A)); hmPut('hmTable',hmTable(c,rows)); hmPut('hmNews',hmNews(c));
+  HM.last=Object.fromEntries(rows.map(r=>[r.t,r.r&&r.r.price]));
 }
-function hmHatch(x,w,c){ x.save(); x.beginPath(); w.forEach((p,i)=>i?x.lineTo(...p):x.moveTo(...p)); x.closePath(); x.clip(); const X=w.map(p=>p[0]), Y=w.map(p=>p[1]), a=Math.min(...X), b=Math.max(...X), t=Math.min(...Y), d=Math.max(...Y); x.beginPath(); for(let k=a-(d-t);k<b;k+=6){ x.moveTo(k,d); x.lineTo(k+(d-t),t); } x.strokeStyle=alpha(c,.5); x.lineWidth=1; x.stroke(); x.restore(); }
-function hmHull(p){ p=p.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]); const X=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]), half=a=>{ const h=[]; a.forEach(q=>{ while(h.length>1&&X(h[h.length-2],h[h.length-1],q)<=0) h.pop(); h.push(q); }); h.pop(); return h; }; return half(p).concat(half(p.slice().reverse())); }
+const wait=()=>HM.loading?'…':'—';
+function hmRibbon(){
+  const m=mktTempData||{}, k=mktCache||{}, T=mktTempData&&calcMktTemp(mktTempData), M=factsAll()._macro||{};
+  const twd=+(k.fx&&k.fx.rates&&k.fx.rates.TWD), btc=(k.crypto&&k.crypto.bitcoin)||{}, bc=+btc.usd_24h_change||+btc.twd_24h_change, sox=M.sox||[], x1=chgN(sox,1);
+  const it=(l,v,e,c)=>`<button onclick='setMode("market")'><span>${l}</span><b>${v}</b>${e?`<em class="${c||''}">${e}</em>`:''}</button>`;
+  return it('加權指數'+(m.date&&!m.live?' '+esc(fmtDate(m.date)):''),m.taiex?Math.round(m.taiex).toLocaleString():wait(),m.taiex?sgn(m.taiexPct,2,'%'):'',upCls(m.taiexPct))
+    +it('三大法人買賣超',m.instNet!=null?sgn(m.instNet,0)+' 億':wait(),m.instNet5!=null?'五日 '+sgn(m.instNet5,0):'','c-mute')
+    +it('台股溫度',T?T.score:wait(),T?T.level.label:'','c-flat')
+    +it('費城半導體'+(M.usDate?' '+esc(fmtDate(M.usDate)):''),sox.length?Math.round(sox[sox.length-1]).toLocaleString():wait(),x1!=null?sgn(x1,2,'%'):'',upCls(x1))
+    +it('美元',twd?twd.toFixed(2):wait(),twd?'台幣':'','c-mute')
+    +it('比特幣',btc.usd?'$'+Math.round(btc.usd).toLocaleString():wait(),btc.usd?sgn(bc,1,'%'):'',upCls(bc));
+}
+function hmTotal(c){
+  if(c.planning||!(c.gross>0)) return `<h2 class="dash-h">今天的市場與你的觀察名單</h2><p class="c-flat"><button class="link" onclick="setMode('portfolio')">填入持股</button>後，這裡會顯示總資產、今日損益，並針對你的部位給建議。</p>`;
+  const miss=pfMissing(c).length, has=c.rows.some(r=>r.dayPL!=null);
+  return `<div class="total"><span>總資產，新台幣</span><b>${Math.round(c.gross).toLocaleString()}</b>${has?`<em class="${upCls(c.dayPL)}">今日 ${sgn(c.dayPL,0)}　${sgn(c.dayPct,2,'%')}</em>`:''}${c.plPct!=null?`<em class="${upCls(c.pl)}">總損益 ${sgn(c.pl,0)}　${sgn(c.plPct,1,'%')}</em>`:''}</div>${miss&&!HM.loading?`<p class="src c-warn">有 ${miss} 檔沒抓到報價，沒有算進來。<button class="link" onclick="hmLoad();hmPaint()">再試一次</button></p>`:''}`;
+}
+function hmExperts(c){
+  const E=marketExperts(mktTempData,c), V=marketVerdict(E), n=k=>E.filter(e=>e.st===k).length;
+  if(HM.loading&&V.tone==='na') return `<h2 class="h">專家會診</h2><p class="c-mute mt-2">正在讀取大盤、匯率、美股與法人資料</p>`;
+  return `<h2 class="h">專家會診：今天的市場 <span class="src">規則推算</span></h2><p class="act-h">${V.head}</p><p class="c-flat">${esc(V.sub)}${V.tone!=='na'?`　<span class="src">${n(1)} 多　${n(0)} 中性　${n(-1)} 空</span>`:''}</p>${expertGrid(E)}`;
+}
 
-// ─── 互動：拖曳旋轉、點選、鍵盤 ───────────────────────────
-function hmPick(px,py){ const inP=q=>{ let r=false; for(let i=0,j=q.length-1;i<q.length;j=i++){ if((q[i][1]>py)!==(q[j][1]>py)&&px<(q[j][0]-q[i][0])*(py-q[i][1])/(q[j][1]-q[i][1])+q[i][0]) r=!r; } return r; }; for(let i=HM.hits.length-1;i>=0;i--) if(HM.hits[i].polys.some(inP)) return HM.hits[i].t; return null; }
-function hmBind(){
-  const c=document.getElementById('scene'); let d=null;
-  const at=e=>{ const r=c.getBoundingClientRect(); return [e.clientX-r.left,e.clientY-r.top]; };
-  c.addEventListener('pointerdown',e=>{ d={x:e.clientX,y:e.clientY,yaw:HM.yaw,p:HM.pitch,moved:false,touch:e.pointerType==='touch'}; if(!d.touch) c.setPointerCapture(e.pointerId); });
-  c.addEventListener('pointermove',e=>{
-    if(d){ const dx=e.clientX-d.x, dy=e.clientY-d.y; if(!d.moved&&Math.hypot(dx,dy)<5) return; d.moved=true; c.classList.add('grabbing'); HM.yaw=d.yaw-dx*.0075; if(!d.touch) HM.pitch=Math.min(1.15,Math.max(.3,d.p+dy*.005)); return hmDraw(); }
-    const t=hmPick(...at(e)); if(t!==HM.hover){ HM.hover=t; c.classList.toggle('over',!!t&&t!=='_cash'); hmDraw(); } });
-  const end=e=>{ if(d&&!d.moved&&e.type==='pointerup'){ const t=hmPick(...at(e)); if(t==='_cash') navTo('portfolio/holdings'); else if(t!==HM.sel) hmSelect(t); } if(d&&d.touch) HM.hover=null; d=null; c.classList.remove('grabbing'); };
-  c.addEventListener('pointerup',end); c.addEventListener('pointercancel',end); c.addEventListener('pointerleave',()=>{ if(!d&&HM.hover){ HM.hover=null; hmDraw(); } });
-  c.addEventListener('keydown',e=>{ const k={ArrowLeft:['yaw',.12],ArrowRight:['yaw',-.12],ArrowUp:['pitch',.06],ArrowDown:['pitch',-.06]}[e.key]; if(k){ e.preventDefault(); HM[k[0]]+=k[1]; HM.pitch=Math.min(1.15,Math.max(.3,HM.pitch)); hmDraw(); } else if(e.key==='Escape') hmSelect(null); });
-  if(window.ResizeObserver) new ResizeObserver(hmDraw).observe(c.parentElement); else window.addEventListener('resize',hmDraw);
-  if(document.fonts&&document.fonts.ready) document.fonts.ready.then(hmDraw);
+// ─── 加權指數：盤中 5 分線 / 近三個月日線 ──────────────────
+function hmMode(m){ HM.mode=m; hmChart(); }
+function hmChart(){
+  const m=mktTempData||{}, B=LIVE.bars&&LIVE.bars.pts.length>1?LIVE.bars:null, mode=B&&HM.mode!=='day'?'min':'day', D=m.closes||[];
+  hmPut('hmChartHead',`<div class="flex items-center justify-between gap-3 flex-wrap"><h2 class="h">加權指數 <span class="src">${mode==='min'?esc(fmtDate(B.date))+' 五分鐘線':'近三個月日線'}</span></h2>${B?`<div class="seg" role="group" aria-label="走勢期間">${[['min','盤中'],['day','三個月']].map(([k,l])=>`<button class="${k===mode?'on':''}" aria-pressed="${k===mode}" onclick="hmMode('${k}')">${l}</button>`).join('')}</div>`:''}</div>
+    ${m.taiex?`<p class="idx"><b>${m.taiex.toLocaleString(undefined,{maximumFractionDigits:0})}</b><em class="${upCls(m.taiexChg)}">${sgn(m.taiexChg,0)}　${sgn(m.taiexPct,2,'%')}</em></p>`:`<p class="c-mute mt-2">${HM.loading?'讀取中':'沒抓到加權指數，稍後會自動再試。'}</p>`}`);
+  const N=Math.min(62,D.length), m20=D.length?avgN(D,20):null, m60=D.length?avgN(D,60):null;
+  hmPut('hmChartFoot',m20&&m.taiex?`<p class="src">離月線 ${sgn((m.taiex/m20-1)*100,1,'%')}${m60?`，離季線 ${sgn((m.taiex/m60-1)*100,1,'%')}`:''}</p>`:'');
+  const key=mode==='min'?'m'+B.date+B.pts.length+B.pts[B.pts.length-1][1]:'d'+N+(m.date||'')+m.taiex, theme=document.documentElement.classList.contains('dark'), k2=key+theme;
+  if(HM.chartKey===k2||!N&&mode==='day') return; HM.chartKey=k2; HM.chart=killChart(HM.chart);
+  const line=(label,data,c,w,x)=>({label,data,borderColor:cv(c),backgroundColor:cv(c),borderWidth:w,pointRadius:0,pointHoverRadius:4,tension:0,...x});
+  const ref=mode==='min'?(LIVE.idx&&LIVE.idx.ref)||null:null, labels=mode==='min'?B.pts.map(p=>p[0]):(m.dates||[]).slice(-N).map(fmtDate);
+  const ds=mode==='min'?[line('加權指數',B.pts.map(p=>p[1]),'s1',2,{fill:true,backgroundColor:alpha(cv('s1'),.09)}),...(ref?[line('昨收',B.pts.map(()=>ref),'ink-3',1,{borderDash:[4,4],pointHoverRadius:0})]:[])]
+    :[line('收盤',D.slice(-N),'ink',2),line('月線',sma(D,20).slice(-N),'s1',1.4),line('季線',sma(D,60).slice(-N),'s2',1.4)];
+  HM.chart=mkChart('cvHome',{type:'line',data:{labels,datasets:ds},options:{interaction:{mode:'index',intersect:false},plugins:{legend:{align:'start'},tooltip:{callbacks:{label:x=>`${x.dataset.label}　${Math.round(x.parsed.y).toLocaleString()}`}}},scales:{x:{grid:{display:false},ticks:{maxTicksLimit:7,maxRotation:0}},y:{position:'right',ticks:{maxTicksLimit:5}}}}});
+}
+
+// ─── 後續建議：警報 → 必須處理的部位 → 資金去向 → 值得看的標的 ───
+function hmAdvice(c,A,rows){
+  const out=[], add=(tone,b,s,go)=>out.push({tone,b,s,go}), sr=t=>`quickRun("${esc(t)}")`, T=mktTempData&&calcMktTemp(mktTempData), own=!c.planning;
+  getAlerts().filter(alertHit).forEach(a=>add('bad',`${symName(a.ticker)||a.ticker} ${a.type==='above'?'漲到':'跌到'}你設的 ${a.targetPrice.toLocaleString()}`,`現價 ${pfPrices[a.ticker].price.toLocaleString()}`,sr(a.ticker)));
+  A.sells.forEach(s=>add(s.bad?'bad':'warn',`${s.name} 賣 ${s.sh.toLocaleString()} 股，約 ${nt(s.amt)}`,s.why,sr(s.t)));
+  if(A.short) add('warn',`新資金先補現金 ${nt(A.short)}`,'補到目標之前不加碼','navTo("portfolio/holdings")');
+  const pick=rows.filter(r=>!r.held&&r.V.act==='BUY'), top=pick.sort((a,b)=>b.V.score-a.V.score)[0];
+  A.buys.forEach(b=>add('good',b.amt?`${ALLOC_NAME[b.k]}可以買進 ${nt(b.amt)}`:'衛星倉先不補',(b.amt>A.g*.1?`分三批，每批 ${nt(b.amt/3)}。`:'')+(b.k==='satellite'&&b.amt&&top?`觀察名單裡會診偏多的是 ${top.name}，單檔不超過 5%`:b.why),b.k==='satellite'&&b.amt&&top?sr(top.t):'navTo("portfolio/holdings")'));
+  if(own) rows.filter(r=>r.held&&r.V.act==='AVOID'&&!A.sells.some(s=>s.t===r.t)).forEach(r=>add('warn',`${r.name} 會診偏空，不要加碼`,r.V.why,sr(r.t)));
+  rows.filter(r=>r.held&&Math.abs(r.q.chgPct||0)>=5).forEach(r=>add('warn',`${r.name} 今天 ${sgn(r.q.chgPct,1,'%')}`,(NEWS.get(r.t)||[])[0]?NEWS.get(r.t)[0].title:'看看發生什麼事',sr(r.t)));
+  if(!own||!A.buys.some(b=>b.k==='satellite'&&b.amt)) pick.slice(0,own?1:3).forEach(r=>add('good',`${r.name} 會診偏多，可以研究`,`${r.V.why}。${stockPlan(r.r,r.t,r.V).steps[0]||''}`,sr(r.t)));
+  if(!own) rows.filter(r=>r.V.act==='AVOID').slice(0,2).forEach(r=>add('warn',`${r.name} 會診偏空，先不要買`,r.V.why,sr(r.t)));
+  // 等訊號：離月線不到 4%，站回去就轉強
+  rows.filter(r=>!r.held&&r.V.act==='HOLD'&&r.q.ma20&&r.r.price<r.q.ma20&&r.q.ma20/r.r.price<1.04).sort((a,b)=>a.q.ma20/a.r.price-b.q.ma20/b.r.price).slice(0,own?1:3).forEach(r=>add('na',`等 ${r.name} 站回月線 ${px(r.q.ma20)}`,`現價 ${px(r.r.price)}，還差 ${((r.q.ma20/r.r.price-1)*100).toFixed(1)}%。在個股頁可以設到價提醒`,sr(r.t)));
+  if(!own&&!c.gross) add('na','填入可投入的金額','資產配置會算出核心、衛星、現金各放多少','document.querySelector("#hmAlloc input").focus()');
+  if(T&&T.score<40) add('good',`台股溫度 ${T.score}，偏冷`,T.level.advice,'setMode("market")');
+  if(T&&T.score>=70) add('warn',`台股溫度 ${T.score}，偏熱`,T.level.advice,'setMode("market")');
+  if(own&&!getNWData().some(s=>s.ym===nwYm()&&nwAssets(s)>0)) add('na','這個月的淨資產還沒記','大約一分鐘','setMode("networth")');
+  const li=x=>`<li><button onclick='${x.go}'>${dot(x.tone)}<span><b>${esc(x.b)}</b><small>${esc(x.s)}</small></span></button></li>`;
+  return `<h2 class="h">後續建議 <span class="src">依急迫程度排列</span></h2>${out.length?`<ul class="todo">${out.slice(0,7).map(li).join('')}</ul>`:`<p class="mt-2">${HM.loading||A.missing.length?'等資料到齊後給建議。':'現在沒有需要處理的事，維持計畫。'}</p>`}`;
+}
+function hmAlloc(c,A){
+  const seg=`<div class="seg" role="group" aria-label="風險程度">${Object.keys(ALLOC).map(k=>`<button class="${k===riskKey()?'on':''}" aria-pressed="${k===riskKey()}" onclick="allocSet('${k}')">${ALLOC[k][0]}</button>`).join('')}</div>`;
+  const head=`<div class="flex items-center justify-between gap-3 flex-wrap mb-3"><h2 class="h">資產配置</h2>${seg}</div>`;
+  if(!c.planning) return head+allocBars(A)+allocAfter(A)+hmIndustry(c);
+  return `${head}<label class="row-in"><span>可投入的金額</span><input class="fld" type="number" min="0" step="10000" value="${c.gross||''}" placeholder="例如 500000" onchange="hmPlan(this.value)"></label>${allocBars(A,true)}`;
+}
+function hmIndustry(c){ if(pfMissing(c).length) return ''; const L=Object.entries(c.byInd).filter(([k])=>k!=='未分類').sort((a,b)=>b[1]-a[1]).slice(0,4); if(L.length<2) return '';
+  return `<h3 class="h mt-4 mb-1">產業分布 <span class="src">占總資產，單一產業上限 35%</span></h3>${L.map(([k,v])=>{ const p=v/c.gross*100, over=k!=='ETF'&&p>=35; return `<div class="al in"><span>${esc(k)}</span><div class="al-b"><i style="width:${Math.min(100,p)}%;background:var(--mass-line)"></i>${k==='ETF'?'':'<u style="left:35%"></u>'}</div><b>${p.toFixed(0)}%</b><small class="${over?'c-bad':''}">${over?'超過上限':k==='ETF'?'本身已分散':''}</small></div>`; }).join('')}`; }
+function hmPlan(v){ uiSave({plan:Math.min(1e12,Math.max(0,Math.round(+v)||0))}); const a=document.activeElement; if(a&&a.blur) a.blur(); hmPaint(); }
+
+// ─── 持股與觀察名單 ───────────────────────────────────────
+function hmRows(c){
+  return hmList().map(({t,name,held})=>{ const r=liteReal(t), V=buildView(r), q=pfPrices[t]||{}, h=held?c.rows.filter(x=>x.t===t).reduce((a,x)=>({value:(a.value||0)+(x.value||0)}),{}):null;
+    return {t,name,held,r,V,q,pct:h&&c.gross&&!pfMissing(c).length?h.value/c.gross*100:null}; }).sort((a,b)=>(b.held-a.held)||(a.held?(b.pct||0)-(a.pct||0):0));
+}
+const VOTE={'1':['多','good'],'0':['中','warn'],'-1':['空','bad']};
+const voteCell=v=>{ const [l,t]=VOTE[v.st]||['—','na']; return `<i class="vt t-${t}" title="${v.label}：${v.st==null?'沒有資料':ST[v.st][0]}">${l}</i>`; };
+function hmTable(c,rows){
+  const held=rows.filter(r=>r.held), view=HM.view||(held.length?'held':'watch'), list=view==='held'?held:rows.filter(r=>watchGet().includes(r.t)), miss=list.filter(r=>r.q.price==null).length;
+  const seg=held.length?`<div class="seg" role="group" aria-label="清單">${[['held','持股'],['watch','觀察名單']].map(([k,l])=>`<button class="${k===view?'on':''}" aria-pressed="${k===view}" onclick="HM.view='${k}';hmPaint()">${l}</button>`).join('')}</div>`:'';
+  const row=r=>{ const n=nextStep(r.t,r.V,r.r), p=r.q.price, was=HM.last[r.t], fl=p!=null&&was!=null&&p!==was?(p>was?' fl-up':' fl-down'):'';
+    return `<tr><td class="w-id"><button onclick="quickRun('${esc(r.t)}')"><b>${esc(r.name)}</b><small>${esc(r.t.replace(/\.TWO?$/,''))}</small></button></td>
+      <td class="n w-px"><b class="px${fl}">${p==null?wait():px(p)}</b><small class="${upCls(r.q.chgPct)}">${p==null?'':sgn(r.q.chgPct,2,'%')}</small></td>
+      <td class="w-sp">${r.q.closes&&r.q.closes.length>1?sparkSVG(r.q.closes,null,120,34):''}</td>
+      <td class="w-vt">${r.V.votes.map(voteCell).join('')}</td><td class="w-ac"><b style="color:${actColor(r.V.act)}">${r.V.act?r.V.actz:isETF(r.t)?'ETF':r.r?'資料不足':wait()}</b></td>
+      ${view==='held'?`<td class="n w-pc">${r.pct?r.pct.toFixed(1)+'%':'—'}</td>`:''}<td class="w-nx">${n[0]}${n[1]?`<small>${esc(n[1])}</small>`:''}</td>
+      ${view==='watch'?`<td class="w-rm"><button onclick="watchToggle('${esc(r.t)}')" aria-label="把 ${esc(r.name)} 移出觀察名單">×</button></td>`:''}</tr>`; };
+  return `<div class="flex items-center justify-between gap-3 flex-wrap mb-2"><h2 class="h">${held.length?'逐檔會診':'觀察名單'} <span class="src">點名稱看完整分析</span></h2>${seg}</div>
+    ${list.length?`<table class="tbl hm-t"><thead><tr><th>標的</th><th class="n">現價</th><th class="w-sp">近 60 日</th><th class="w-vt"><i>基本</i><i>估值</i><i>籌碼</i><i>技術</i></th><th>結論</th>${view==='held'?'<th class="n">占比</th>':''}<th class="nx">下一步</th>${view==='watch'?'<th></th>':''}</tr></thead><tbody>${list.map(row).join('')}</tbody></table>`:'<p class="c-mute">觀察名單是空的。從上方搜尋一檔股票，在個股頁按「加入觀察」。</p>'}
+    ${miss&&!HM.loading?`<p class="src c-warn mt-2" style="white-space:normal">有 ${miss} 檔沒抓到報價，多半是 FinMind 每小時的免費額度用完。<button class="link" onclick="hmLoad();hmPaint()">再試一次</button></p>`:''}`;
+}
+function hmNews(c){
+  const all=[], seen=new Set(); hmList().slice(0,6).forEach(x=>(NEWS.get(x.t)||[]).slice(0,4).forEach(n=>{ if(!seen.has(n.link)){ seen.add(n.link); all.push({...n,name:x.name}); } }));
+  all.sort((a,b)=>a.date<b.date?1:-1);
+  return `<h2 class="h">最新消息 <span class="src">${heldList().length?'持股':'觀察名單'}近三天</span></h2>${all.length?`<ul class="news n2">${all.slice(0,8).map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}<small>${esc(n.name)}　${esc(n.when)}　${esc(n.source)}</small></a></li>`).join('')}</ul>`:`<p class="c-mute mt-2">${HM.loading?'讀取中':'近三天沒有相關新聞。'}</p>`}`;
 }

@@ -4,25 +4,25 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>個人財務 OS</title>
-<meta name="description" content="個人自用的台股、美股儀表板：3D 持股模型、六層次個股分析、資產紀律檢核與試算。資料只存在你的瀏覽器。">
+<meta name="description" content="個人自用的台股、美股即時儀表板：專家會診、後續建議、資產配置與六層次個股分析。資料只存在你的瀏覽器。">
 <meta name="theme-color" content="#f6f9f9">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data:; connect-src https://api.finmindtrade.com https://api.coingecko.com https://open.er-api.com https://api.alternative.me https://api.anthropic.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data:; connect-src https://api.finmindtrade.com https://api.fugle.tw https://api.coingecko.com https://open.er-api.com https://api.alternative.me https://api.anthropic.com; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 fill=%22%231b5a96%22/><path d=%22M12 4l7 4v8l-7 4-7-4V8zM5 8l7 4 7-4M12 12v8%22 fill=%22none%22 stroke=%22white%22 stroke-width=%221.5%22/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 fill=%22%231b5a96%22/><path d=%22M4 13h3l3-7 4 12 3-6h3%22 fill=%22none%22 stroke=%22white%22 stroke-width=%221.8%22/></svg>">
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="src/theme.js?v=10.0"></script>
+<script src="src/theme.js?v=11.0"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="src/app.css?v=10.0">
+<link rel="stylesheet" href="src/app.css?v=11.0">
 <script>try{if(localStorage.getItem('kaku_dark')==='1')document.documentElement.classList.add('dark')}catch(e){}</script>
 </head>
 <body>
 
 <header class="top">
   <button class="brand" onclick="setMode('home')" aria-label="回到總覽">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span>財務 OS</span>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l3-8 4 14 3-8h4"/></svg><span>財務 OS</span>
   </button>
   <nav class="mainnav" aria-label="主選單">
     <button data-nav="home" onclick="setMode('home')">總覽</button>
@@ -47,8 +47,9 @@
       <button class="pop-item" onclick="menuToggle(false);exportPDF()">列印或存成 PDF</button>
       <button class="pop-item" onclick="exportBackup();menuToggle(false)">下載備份</button>
       <label class="pop-item" style="cursor:pointer">從備份還原<input type="file" accept="application/json,.json" class="hidden" style="display:none" onchange="importBackup(this);menuToggle(false)"></label>
+      <button class="pop-item" onclick="liveSetup()">台股盤中即時報價</button>
       <div id="apiKeySection" class="hidden"></div>
-      <p>持股與收支只存在這台裝置。<br>行情：FinMind 日收盤。<br><span id="verTag"></span></p>
+      <p>持股與收支只存在這台裝置。<br>行情：FinMind 日收盤，可接 Fugle 盤中。<br><span id="verTag"></span></p>
     </div>
   </div>
 </header>
@@ -56,7 +57,7 @@
 <h1 id="hTitle" class="sr-only">總覽</h1>
 
 <main>
-  <!-- 總覽：3D 持股模型 + 最新資訊 -->
+  <!-- 總覽：即時儀表板 -->
   <div id="homePanel" class="hidden"></div>
 
   <!-- 個股 -->
@@ -71,9 +72,10 @@
   </div>
   <div id="results" class="page hidden">
     <div id="hero"></div>
+    <div id="council"></div>
     <div id="tabBar" class="tabs ns no-print" role="tablist"></div>
     <div id="tabContent"></div>
-    <p class="foot">數據來自 FinMind 日收盤，僅供參考，非投資建議</p>
+    <p class="foot">數據來自 FinMind 日收盤與 Fugle 盤中報價，僅供參考，非投資建議</p>
   </div>
   <div id="comparePanel" class="page hidden"></div>
 
@@ -85,10 +87,11 @@
 </main>
 
 <div id="loader" class="hidden"><div><span class="spin"></span><span id="term">讀取中</span></div></div>
+<dialog id="liveDlg" class="dlg" aria-label="台股盤中即時報價設定"></dialog>
 <div id="toastBox" role="status" aria-live="polite"></div>
 
 <nav id="bottomNav" class="no-print" aria-label="主選單">
-  <button data-nav="home" onclick="setMode('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>總覽</button>
+  <button data-nav="home" onclick="setMode('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l3-8 4 14 3-8h4"/></svg>總覽</button>
   <button data-nav="stock" onclick="setMode('stock')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M8 15l4-5 3 3 5-7"/></svg>個股</button>
   <button data-nav="assets" onclick="setMode('portfolio')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>資產</button>
   <button data-nav="calc" onclick="setMode('calc')"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18"/><path d="M8 7h8M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/></svg>試算</button>
@@ -98,7 +101,7 @@
 // ─── CONFIG ──────────────────────────────────────────────
 const FM='https://api.finmindtrade.com/api/v4/data';
 const MODEL='claude-sonnet-5-5';   // 需 Worker 代理（PROXY_URL）才會實際呼叫
-const VERSION='v10.0';
+const VERSION='v11.0';
 const PROXY_URL=null;
 const cache={};
 
@@ -312,7 +315,7 @@ const PF_KEY='kaku_portfolio_v1';
 const DARK_KEY='kaku_dark';
 const GOAL_KEY='kaku_goal';
 const UI_KEY='kaku_ui_v1';
-const TRACKS={ core:{label:'核心倉',v:'accent',color:'var(--accent)',min:70,max:80}, satellite:{label:'衛星倉',v:'warn',color:'var(--warn)',min:20,max:30}, defense:{label:'防禦現金',v:'alt',color:'var(--alt)',min:15,max:100} };
+const TRACKS={ core:{label:'核心倉',v:'s1',color:'var(--s1)',min:70,max:80}, satellite:{label:'衛星倉',v:'s2',color:'var(--s2)',min:20,max:30}, defense:{label:'防禦現金',v:'s3',color:'var(--s3)',min:15,max:100} };
 const KAKU_TEMPLATE={ holdings:[
   {ticker:'2330.TW',name:'台積電',track:'core',shares:0,cost:0},
   {ticker:'0050.TW',name:'元大台灣50',track:'core',shares:0,cost:0},
@@ -328,16 +331,18 @@ let PF={holdings:[],cash:0}, pfPrices={}, pfChart=null, appMode='home';
 </script>
 
 <!-- 模組化 JS：全域載入，無 import/export -->
-<script src="src/core.js?v=10.0"></script>
-<script src="src/analysis.js?v=10.0"></script>
-<script src="src/portfolio.js?v=10.0"></script>
-<script src="src/frameworks.js?v=10.0"></script>
-<script src="src/alerts.js?v=10.0"></script>
-<script src="src/market.js?v=10.0"></script>
-<script src="src/networth.js?v=10.0"></script>
-<script src="src/calculator.js?v=10.0"></script>
-<script src="src/compare.js?v=10.0"></script>
-<script src="src/home.js?v=10.0"></script>
+<script src="src/core.js?v=11.0"></script>
+<script src="src/live.js?v=11.0"></script>
+<script src="src/analysis.js?v=11.0"></script>
+<script src="src/portfolio.js?v=11.0"></script>
+<script src="src/frameworks.js?v=11.0"></script>
+<script src="src/alerts.js?v=11.0"></script>
+<script src="src/market.js?v=11.0"></script>
+<script src="src/networth.js?v=11.0"></script>
+<script src="src/calculator.js?v=11.0"></script>
+<script src="src/compare.js?v=11.0"></script>
+<script src="src/experts.js?v=11.0"></script>
+<script src="src/home.js?v=11.0"></script>
 
 <script>
 // ─── INIT ────────────────────────────────────────────────
@@ -345,6 +350,7 @@ document.getElementById('verTag').textContent='版本 '+VERSION+'，僅供參考
 pfLoad();
 renderPicks();
 uiRestore();
+liveStart();
 window.addEventListener('offline',()=>toast('網路已中斷，暫時無法更新報價','warn'));
 window.addEventListener('online', ()=>toast('網路已恢復','success'));
 document.addEventListener('keydown',e=>{
