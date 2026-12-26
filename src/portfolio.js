@@ -11,7 +11,7 @@ const isTWt=t=>/\.TWO?$/.test(t);
 function quoteLoad(){ const q=lsGet(QUOTE_KEY,{}); Object.keys(q).forEach(k=>{ const v=q[k]; if(k==='_fx'){ if(+v>0) pfFx=+v; } else if(v&&typeof v==='object'&&+v.price>0&&!pfPrices[k]) pfPrices[k]=v; }); }
 function quoteSave(){ try{ const keep=new Set([...PF.holdings.map(h=>h.ticker),...watchGet()]), o={_fx:pfFx}; Object.keys(pfPrices).forEach(k=>{ if(keep.has(k)&&pfPrices[k].price!=null) o[k]=pfPrices[k]; }); localStorage.setItem(QUOTE_KEY,JSON.stringify(o)); }catch(e){} }
 async function pfQuote(t,force){
-  const had=pfPrices[t]; if(!force&&had&&had.price!=null&&Date.now()-(had.at||0)<QUOTE_TTL) return had;
+  const had=pfPrices[t]; if(!force&&had&&had.price!=null&&had.dates&&Date.now()-(had.at||0)<QUOTE_TTL) return had;
   const tw=isTWt(t), id=t.replace(/\.TWO?$/,''), k=tw?'close':'Close';
   const needInfo=tw&&!(had&&had.industry)&&PF.holdings.some(h=>h.ticker===t);   // 產業只有自己的持股才用得到，觀察名單不多打一次
   const [px,info]=await Promise.all([fmGet(tw?'TaiwanStockPrice':'USStockPrice',id,daysAgo(130)), needInfo?fmGet('TaiwanStockInfo',id,daysAgo(30)):[]]);
@@ -19,7 +19,8 @@ async function pfQuote(t,force){
   if(!s.length) return had||null;
   const {c}=adjSplit(s.map(p=>Number(p[k])),tw), n=c.length, m=sma(c,20), last=c[n-1], prev=n>1?c[n-2]:null, ma20=m[n-1], i0=info.find(x=>x.type!=='emerging')||info[0];
   pfPrices[t]={ price:last, date:s[n-1].date, chg:prev?last-prev:null, chgPct:prev?(last/prev-1)*100:null, ma20, maDist:ma20?(last/ma20-1)*100:null,
-    closes:c.slice(-60), mas:m.slice(-60), industry:i0?i0.industry_category:(had&&had.industry)||(tw?null:'美股'), name:i0?i0.stock_name:(had&&had.name)||(tw?null:QNAME[t]||t), at:Date.now() };
+    closes:c.slice(-60), mas:m.slice(-60), dates:s.slice(-60).map(p=>p.date),   // 日期只對應日收盤（dayCloses），盤中價另外接
+     industry:i0?i0.industry_category:(had&&had.industry)||(tw?null:'美股'), name:i0?i0.stock_name:(had&&had.name)||(tw?null:QNAME[t]||t), at:Date.now() };
   if(LIVE.q.has(t)) liveApply(t,LIVE.q.get(t));   // 日線更新後把盤中價接回去
   return pfPrices[t];
 }
@@ -29,26 +30,30 @@ async function pfRefresh(tickers,force){
   const list=[...new Set(tickers)].filter(Boolean);
   if(list.some(t=>!isTWt(t))) await fxLoad();
   for(let i=0;i<list.length;i+=4) await Promise.all(list.slice(i,i+4).map(t=>pfQuote(t,force).catch(()=>null)));
-  PF.holdings.forEach(h=>{ const q=pfPrices[h.ticker]; if(q&&!h.name&&q.name) h.name=q.name; });
+  PF.holdings.forEach(h=>{ const q=pfPrices[h.ticker]; if(q&&!h.name&&q.name) h.name=q.name; if(h.cut&&q&&q.maDist>-3) delete h.cut; });
   pfSave(); quoteSave();
 }
 
+// 破月線的衛星倉減碼時記下日期，之後的建議才接得上（見 brokeState）
+function pfMarkCut(h){ const q=pfPrices[h.ticker]; if(!h.cut&&h.track==='satellite'&&q&&stopLossLight(q.maDist).signal==='red') h.cut=twNow().date; }
+
 // ─── 持股管理 ─────────────────────────────────────────────
 function pfLoadTemplate(){ PF=JSON.parse(JSON.stringify(KAKU_TEMPLATE)); pfSave(); pfActiveTab='holdings'; setMode('portfolio'); toast('已載入範例清單，把股數改成你自己的即可'); }
-function pfClear(){ if(!confirm('確定清空所有持股？只會清除這台裝置的資料。')) return; PF={holdings:[],cash:0}; pfSave(); renderPortfolio(); }
+function pfClear(){ if(!confirm('確定清空所有持股？只會清除這台裝置的資料。')) return; PF={holdings:[],cash:0}; ADV.before=ADV.undo=null; ADV.done=''; pfSave(); renderPortfolio(); }
 function pfEdit(i,f,v){ if(!PF.holdings[i]||!['ticker','name','track','shares','cost'].includes(f)) return;
   if(f==='track'&&!['core','satellite','defense'].includes(v)) return;
-  PF.holdings[i][f]=(f==='shares'||f==='cost')?Math.max(0,Number(v)||0):(f==='ticker'?pfNorm(v):cleanDeep(String(v)).slice(0,40)); pfSave(); pfRecompute(); if(f==='ticker') pfFetchOne(PF.holdings[i].ticker); }
+  advMark(); const old=PF.holdings[i].shares; PF.holdings[i][f]=(f==='shares'||f==='cost')?Math.max(0,Number(v)||0):(f==='ticker'?pfNorm(v):cleanDeep(String(v)).slice(0,40)); const h=PF.holdings[i];
+  if(f==='shares'){ if(h.shares<old&&h.shares>0) pfMarkCut(h); else delete h.cut; } else if(f==='ticker') delete h.cut; pfSave(); pfRecompute(); if(f==='ticker') pfFetchOne(PF.holdings[i].ticker); if(advOn()) advEdited(); }
 async function pfFetchOne(t){
   t=pfNorm(t); if(!t) return;
   await pfRefresh([t]);
   PF.holdings.forEach((h,i)=>{ const el=document.getElementById('pfn-'+i); if(el&&!el.value&&h.name) el.value=h.name; });
   pfRecompute();
 }
-function pfAdd(){ PF.holdings.push({ticker:'',name:'',track:'core',shares:0,cost:0}); pfSave(); renderPortfolio(); const a=document.querySelectorAll('.pf-t [data-f=ticker]'); if(a.length) a[a.length-1].focus(); }
-function pfQuickAdd(t){ t=pfNorm(t); if(!t||PF.holdings.some(h=>h.ticker===t)) return; PF.holdings.push({ticker:t,name:symName(t)||(curData&&curData.co)||'',track:'satellite',shares:0,cost:0}); pfSave(); pfActiveTab='holdings'; setMode('portfolio'); toast('已加入，請填股數與成本'); }
-function pfDel(i){ const h=PF.holdings[i]; if(!h||(h.shares>0&&!confirm(`刪除 ${h.name||h.ticker}？`))) return; PF.holdings.splice(i,1); pfSave(); renderPortfolio(); }
-function pfSetCash(v){ PF.cash=Math.max(0,Number(v)||0); pfSave(); pfRecompute(); }
+function pfAdd(){ advMark(); PF.holdings.push({ticker:'',name:'',track:'core',shares:0,cost:0}); pfSave(); renderPortfolio(); const a=document.querySelectorAll('.pf-t [data-f=ticker]'); if(a.length) a[a.length-1].focus(); }
+function pfQuickAdd(t){ t=pfNorm(t); if(!t||PF.holdings.some(h=>h.ticker===t)) return; advMark(); PF.holdings.push({ticker:t,name:symName(t)||(curData&&curData.co)||'',track:'satellite',shares:0,cost:0}); pfSave(); pfActiveTab='holdings'; setMode('portfolio'); toast('已加入，請填股數與成本'); }
+function pfDel(i){ const h=PF.holdings[i]; if(!h||(h.shares>0&&!confirm(`刪除 ${h.name||h.ticker}？`))) return; advMark(); PF.holdings.splice(i,1); pfSave(); renderPortfolio(); }
+function pfSetCash(v){ advMark(); PF.cash=Math.max(0,Number(v)||0); pfSave(); pfRecompute(); }
 
 async function runPortfolio(){
   const btn=document.getElementById('pfRun'); if(btn){ btn.disabled=true; btn.textContent='更新中'; }
@@ -107,7 +112,7 @@ function pfRiskHeatmap(c,g){
 }
 
 let pfActiveTab='holdings';
-const PF_TABS=['holdings','health','cash','decisions'];
+const PF_TABS=['holdings','advisor','health','cash','decisions'];
 const PF_TAB_ALIAS={inst:'health',stoploss:'health',monthly:'cash',sinking:'cash',mkttemp:'holdings'};
 function pfSwitchTab(tab){ tab=PF_TAB_ALIAS[tab]||tab; pfActiveTab=PF_TABS.includes(tab)?tab:'holdings'; setMode('portfolio'); }
 
@@ -118,19 +123,20 @@ function renderPortfolio(){
     <div class="flex gap-2"><button class="btn pri" onclick="pfAdd()">新增第一檔</button><button class="btn" onclick="pfLoadTemplate()">載入範例清單</button></div></div>`;
   let html='';
   if(tab==='holdings') html=has?pfHoldingsHTML():empty;
+  else if(tab==='advisor') html=advHTML();
   else if(tab==='health'){ const c=pfCompute(), g=c.gross||1;
-    html=!has?empty:renderInstitutional()+`<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4 items-start">${renderSatStopLoss(c)}${pfRiskHeatmap(c,g)}</div>`
-      +(isAIReady()?card(H('AI 配置健診',srcBadge('ai'))+`<p class="text-xs c-mute mb-2">只送名稱、比重、損益百分比與總市值，不含股數與成本，送出前會再確認。</p><button onclick="pfAI()" class="btn">請 AI 看看</button><div id="pfAiBox" class="mt-2"></div>`,'mt-4'):''); }
+    html=!has?empty:renderInstitutional()+`<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4 items-start">${renderSatStopLoss(c)}${pfRiskHeatmap(c,g)}</div>`; }
   else if(tab==='cash') html=renderMonthlyPL()+`<div class="mt-6">${renderSinkingFund()}</div>`;
   else html=renderDecisionLog();
   el.innerHTML=`<div class="fade-in">${html}<p class="foot">個人紀律輔助工具，僅供參考，非投資建議</p></div>`;
+  if(tab==='advisor'){ advPaint(); advLoad(); return; }
   if(tab==='holdings'&&has&&!mktTempData) fetchMarketIndicators().then(()=>pfRecompute()).catch(()=>{});   // 配置目標會隨大盤溫度調整，要跟總覽一致
   // 有報價過期就在背景更新（不擋畫面）
   const stale=PF.holdings.filter(h=>h.ticker&&!(pfPrices[h.ticker]&&Date.now()-(pfPrices[h.ticker].at||0)<QUOTE_TTL)).map(h=>h.ticker);
   if((tab==='holdings'||tab==='health')&&stale.length&&!pfLoading){ pfLoading=true; pfRefresh(stale).then(()=>{ pfRecompute(); checkAlerts(); }).finally(()=>setTimeout(()=>{ pfLoading=false; },60000)); }
 }
-function pfHoldingsHTML(){
-  const c=pfCompute(), g=c.gross||1, opt=sel=>Object.keys(TRACKS).map(k=>`<option value="${k}" ${k===sel?'selected':''}>${TRACKS[k].label}</option>`).join('');
+function pfTableHTML(c){
+  const g=c.gross||1, opt=sel=>Object.keys(TRACKS).map(k=>`<option value="${k}" ${k===sel?'selected':''}>${TRACKS[k].label}</option>`).join('');
   const row=(r,i)=>`<tr>
     <td class="c-id"><input data-f="ticker" value="${esc(r.ticker)}" onchange="pfEdit(${i},'ticker',this.value);this.value=(PF.holdings[${i}]||{}).ticker||this.value" placeholder="代號" aria-label="代號"><input id="pfn-${i}" value="${esc(r.name)}" onchange="pfEdit(${i},'name',this.value)" placeholder="名稱" aria-label="名稱"></td>
     <td class="c-in"><label>股數</label><input type="number" min="0" value="${r.shares||''}" placeholder="0" onchange="pfEdit(${i},'shares',this.value)" aria-label="股數"></td>
@@ -139,10 +145,14 @@ function pfHoldingsHTML(){
     <td class="n c-px" id="pfc-price-${i}">${pfPxStr(r)}</td><td class="n c-val" id="pfc-val-${i}">${r.value!=null?Math.round(r.value).toLocaleString():'—'}</td>
     <td class="n c-wt" id="pfc-wt-${i}">${r.value!=null?(r.value/g*100).toFixed(1)+'%':'—'}</td><td class="n c-pl ${upCls(r.pl)}" id="pfc-pl-${i}">${pfPLstr(r)}</td>
     <td class="c-del"><button onclick="pfDel(${i})" aria-label="刪除 ${esc(r.name||r.ticker)}">×</button></td></tr>`;
+  return `<div class="sheet" style="padding:0"><table class="pf-t"><thead><tr><th>標的</th><th class="n">股數</th><th class="n">每股成本</th><th>軌道</th><th class="n">現價</th><th class="n">市值</th><th class="n">占比</th><th class="n">損益</th><th></th></tr></thead><tbody>${c.rows.map(row).join('')}</tbody></table>
+      <div class="flex justify-between items-center gap-3 px-4 py-3 border-t border-slate-200 flex-wrap"><label class="flex items-center gap-2">防禦現金 <input type="number" min="0" class="fld" style="width:130px" value="${PF.cash||''}" placeholder="0" onchange="pfSetCash(this.value)"></label><button class="link c-mute" onclick="pfClear()">清空全部</button></div></div>`;
+}
+function pfHoldingsHTML(){
+  const c=pfCompute();
   return `<div id="pfSummary">${pfSummaryHTML(c)}</div>
-    <div class="flex items-center justify-between gap-3 flex-wrap mt-6 mb-2"><h2 class="h">持股明細 <span class="src" id="pfDate">${pfDateStr(c)}</span></h2><div class="flex gap-2"><button class="btn" onclick="pfAdd()">新增</button><button class="btn pri" id="pfRun" onclick="runPortfolio()">更新報價</button></div></div>
-    <div class="sheet" style="padding:0"><table class="pf-t"><thead><tr><th>標的</th><th class="n">股數</th><th class="n">每股成本</th><th>軌道</th><th class="n">現價</th><th class="n">市值</th><th class="n">占比</th><th class="n">損益</th><th></th></tr></thead><tbody>${c.rows.map(row).join('')}</tbody></table>
-      <div class="flex justify-between items-center gap-3 px-4 py-3 border-t border-slate-200 flex-wrap"><label class="flex items-center gap-2">防禦現金 <input type="number" min="0" class="fld" style="width:130px" value="${PF.cash||''}" placeholder="0" onchange="pfSetCash(this.value)"></label><button class="link c-mute" onclick="pfClear()">清空全部</button></div></div>
+    <div class="flex items-center justify-between gap-3 flex-wrap mt-6 mb-2"><h2 class="h">持股明細 <span class="src" id="pfDate">${pfDateStr(c)}</span></h2><div class="flex gap-2 flex-wrap"><button class="btn" onclick="navTo('portfolio/advisor')">看顧問報告</button><button class="btn" onclick="pfAdd()">新增</button><button class="btn pri" id="pfRun" onclick="runPortfolio()">更新報價</button></div></div>
+    ${pfTableHTML(c)}
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4 items-start">
       <div class="space-y-4">${card(H('紀律檢核',srcBadge('framework'))+`<div id="pfRulesBox">${pfRulesHTML(c)}</div>`)}${card(renderAlerts())}</div>
       ${card(`<div id="pfAdviceBox">${allocHTML(c)}</div>`)}</div>`;
@@ -154,7 +164,7 @@ function pfPLstr(r){ return r.pl!=null?`${sgn(r.pl,0)}<small>${sgn(r.plPct,1,'%'
 // ── 計算區塊 HTML（供 render 與就地更新共用）──
 function pfSummaryHTML(c){
   const g=c.gross||1, priced=c.rows.some(r=>r.value!=null), st=(l,v,s,cls)=>`<div><span>${l}</span><b class="${cls||''}">${v}</b>${s?`<span>${s}</span>`:''}</div>`;
-  return `<div class="stats" style="margin:0;border-top:0">${st('總市值，含現金',Math.round(c.gross).toLocaleString())}${st('今日損益',priced?sgn(c.dayPL,0):'—',priced?sgn(c.dayPct,2,'%'):'',upCls(c.dayPL))}${st('總損益',priced&&c.plPct!=null?sgn(c.pl,0):'—',c.plPct!=null?sgn(c.plPct,1,'%'):'',upCls(c.pl))}${st('紀律檢核',c.gross&&!pfMissing(c).length?pfRules(c).filter(r=>r.pass).length+' / 8 項通過':'—')}</div>`;
+  return `<div class="stats" style="margin:0;border-top:0">${st('總市值，含現金',Math.round(c.gross).toLocaleString(),pfMissing(c).length?`少算 ${pfMissing(c).length} 檔，等報價`:'')}${st('今日損益',priced?sgn(c.dayPL,0):'—',priced?sgn(c.dayPct,2,'%'):'',upCls(c.dayPL))}${st('總損益',priced&&c.plPct!=null?sgn(c.pl,0):'—',c.plPct!=null?sgn(c.plPct,1,'%'):'',upCls(c.pl))}${st('紀律檢核',c.gross&&!pfMissing(c).length?pfRules(c).filter(r=>r.pass).length+' / 8 項通過':'—')}</div>`;
 }
 function pfRulesHTML(c){
   if(!c.gross) return NO('填入股數後開始檢核。');
@@ -165,28 +175,16 @@ function pfRulesHTML(c){
 function pfRecompute(){
   if(appMode==='home'){ hmPaint(); return; }
   if(appMode!=='portfolio') return;
+  if(advOn()){ pfCells(pfCompute()); advPaint(); return; }
   if(!PF.holdings.length||pfActiveTab!=='holdings'||!document.getElementById('pfSummary')){ if(!document.getElementById('portfolio').contains(document.activeElement)||!PF.holdings.length) renderPortfolio(); return; }
-  const c=pfCompute(), g=c.gross||1, set=(id,h)=>{ const e=document.getElementById(id); if(e) e.innerHTML=h; };
-  c.rows.forEach((r,i)=>{ set('pfc-price-'+i,pfPxStr(r)); set('pfc-val-'+i,r.value!=null?Math.round(r.value).toLocaleString():'—'); set('pfc-wt-'+i,r.value!=null?(r.value/g*100).toFixed(1)+'%':'—');
-    const pl=document.getElementById('pfc-pl-'+i); if(pl){ pl.className='n c-pl '+upCls(r.pl); pl.innerHTML=pfPLstr(r); } });
+  const c=pfCompute(), set=pfSet; pfCells(c);
   set('pfSummary',pfSummaryHTML(c)); set('pfRulesBox',pfRulesHTML(c)); set('pfAdviceBox',allocHTML(c)); set('pfDate',pfDateStr(c));
 }
-
-// AI 配置健診
-async function pfAI(){
-  const box=document.getElementById('pfAiBox'); if(!box) return;
-  if(!isAIReady()){ box.innerHTML='<p class="text-xs text-amber-600">AI 尚未啟用，設定方式見 worker/DEPLOY.md</p>'; return; }
-  if(!confirm('AI 健診會把「持股名稱、比重、損益%、總市值」送到 Anthropic 分析（不含股數/成本明細）。確定送出？')) return;
-  const c=pfCompute(), g=c.gross||1;
-  box.innerHTML='<p class="text-xs text-slate-400">Claude 正在分析</p>';
-  const lines=c.rows.filter(r=>r.value!=null).map(r=>`${r.name||r.ticker}(${TRACKS[r.track].label}/${r.industry||'未分類'}) ${(r.value/g*100).toFixed(1)}% 損益${r.plPct!=null?(r.plPct>0?'+':'')+r.plPct.toFixed(1)+'%':'NA'}`).join('；');
-  const inv=((c.byTrack.core||0)+(c.byTrack.satellite||0))||1;
-  const summ=`總市值${Math.round(c.gross).toLocaleString()}；占股票部位：核心${((c.byTrack.core||0)/inv*100).toFixed(0)}% 衛星${((c.byTrack.satellite||0)/inv*100).toFixed(0)}%；占總資產：現金${((c.byTrack.defense||0)/g*100).toFixed(0)}%。持股：${lines||'（尚未更新報價）'}`;
-  try{
-    const txt=await callClaude('你是價值投資與資產配置顧問，依「核心-衛星雙軌制」（占股票部位：核心70-80%價值長抱、衛星20-30%動能停損；占總資產：防禦現金>15%、單一個股<15%、單一產業<35%、衛星單檔<5%；ETF 不算單一個股）健診投資組合。用繁體中文、條列、具體可執行，聚焦配置失衡、集中風險與衛星紀律，不要客套與免責聲明。',
-      '請健診以下投資組合：'+summ, 4000);
-    box.innerHTML=`<div class="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">${esc(txt)}</div>`;
-  }catch(e){ box.innerHTML=`<p class="text-xs text-red-500">AI 健診失敗：${esc(e.message)}</p>`; }
+const pfSet=(id,h)=>{ const e=document.getElementById(id); if(e) e.innerHTML=h; };
+function pfCells(c){ // 持股表格的計算欄位；持股頁與資產顧問共用
+  const g=c.gross||1, set=pfSet;
+  c.rows.forEach((r,i)=>{ set('pfc-price-'+i,pfPxStr(r)); set('pfc-val-'+i,r.value!=null?Math.round(r.value).toLocaleString():'—'); set('pfc-wt-'+i,r.value!=null?(r.value/g*100).toFixed(1)+'%':'—');
+    const pl=document.getElementById('pfc-pl-'+i); if(pl){ pl.className='n c-pl '+upCls(r.pl); pl.innerHTML=pfPLstr(r); } });
 }
 
 // ─── 衛星停損監控（月線資料隨報價一起取得）──────────────

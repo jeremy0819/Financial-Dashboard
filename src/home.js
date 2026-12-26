@@ -52,7 +52,7 @@ async function hmLoad(){
     await newsLoad(list.slice(0,6));
   }finally{ HM.loading=false; late(); }
 }
-function hmGaps(){ const m=mktTempData||{}, M=factsAll()._macro||{}; return !m.taiex||m.instNet==null||m.pePctile==null||m.marginChg20==null||!M.fx||!M.bond||!M.spx||!M.sox||hmList().some(x=>(pfPrices[x.t]||{}).price==null); }
+function hmGaps(list){ const m=mktTempData||{}, M=factsAll()._macro||{}; return !m.taiex||m.instNet==null||m.pePctile==null||m.marginChg20==null||!M.fx||!M.bond||!M.spx||!M.sox||list.some(t=>(pfPrices[t]||{}).price==null); }
 function hmPaint(){
   if(!document.getElementById('hmGrid')) return; const c=hmCompute(), A=allocPlan(c), rows=hmRows(c);
   hmPut('hmRibbon',hmRibbon()); hmPut('hmTotal',hmTotal(c)); hmPut('hmLive',liveBadge());
@@ -104,7 +104,7 @@ function hmChart(){
 function hmAdvice(c,A,rows){
   const out=[], add=(tone,b,s,go)=>out.push({tone,b,s,go}), sr=t=>`quickRun("${esc(t)}")`, T=mktTempData&&calcMktTemp(mktTempData), own=!c.planning;
   getAlerts().filter(alertHit).forEach(a=>add('bad',`${symName(a.ticker)||a.ticker} ${a.type==='above'?'漲到':'跌到'}你設的 ${a.targetPrice.toLocaleString()}`,`現價 ${pfPrices[a.ticker].price.toLocaleString()}`,sr(a.ticker)));
-  A.sells.forEach(s=>add(s.bad?'bad':'warn',`${s.name} 賣 ${s.sh.toLocaleString()} 股，約 ${nt(s.amt)}`,s.why,sr(s.t)));
+  A.sells.forEach(s=>add(s.bad?'bad':'warn',`${s.name} ${sellText(s)}${s.sh?`，約 ${nt(s.amt)}`:''}`,s.why,sr(s.t)));
   if(A.short) add('warn',`新資金先補現金 ${nt(A.short)}`,'補到目標之前不加碼','navTo("portfolio/holdings")');
   const pick=rows.filter(r=>!r.held&&r.V.act==='BUY'), top=pick.sort((a,b)=>b.V.score-a.V.score)[0];
   A.buys.forEach(b=>add('good',b.amt?`${ALLOC_NAME[b.k]}可以買進 ${nt(b.amt)}`:'衛星倉先不補',(b.amt>A.g*.1?`分三批，每批 ${nt(b.amt/3)}。`:'')+(b.k==='satellite'&&b.amt&&top?`觀察名單裡會診偏多的是 ${top.name}，單檔不超過 5%`:b.why),b.k==='satellite'&&b.amt&&top?sr(top.t):'navTo("portfolio/holdings")'));
@@ -153,7 +153,6 @@ function hmTable(c,rows){
     ${miss&&!HM.loading?`<p class="src c-warn mt-2" style="white-space:normal">有 ${miss} 檔沒抓到報價，多半是 FinMind 每小時的免費額度用完。<button class="link" onclick="hmLoad();hmPaint()">再試一次</button></p>`:''}`;
 }
 function hmNews(c){
-  const all=[], seen=new Set(); hmList().slice(0,6).forEach(x=>(NEWS.get(x.t)||[]).slice(0,4).forEach(n=>{ if(!seen.has(n.link)){ seen.add(n.link); all.push({...n,name:x.name}); } }));
-  all.sort((a,b)=>a.date<b.date?1:-1);
-  return `<h2 class="h">最新消息 <span class="src">${heldList().length?'持股':'觀察名單'}近三天</span></h2>${all.length?`<ul class="news n2">${all.slice(0,8).map(n=>`<li><a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}<small>${esc(n.name)}　${esc(n.when)}　${esc(n.source)}</small></a></li>`).join('')}</ul>`:`<p class="c-mute mt-2">${HM.loading?'讀取中':'近三天沒有相關新聞。'}</p>`}`;
+  const all=newsPick(hmList(),8);
+  return `<h2 class="h">最新消息 <span class="src">${heldList().length?'持股':'觀察名單'}近三天</span></h2>${all.length?`<ul class="news n2">${all.map(newsItem).join('')}</ul>`:`<p class="c-mute mt-2">${HM.loading?'讀取中':'近三天沒有相關新聞。'}</p>`}`;
 }

@@ -85,8 +85,8 @@ async function liveTick(){
   if(document.hidden) return; const now=Date.now(), n=twNow(), ses=liveSession();
   if(now>=LIVE.next) livePoll();
   if(appMode==='home'&&now-LIVE.extraAt>60000){ LIVE.extraAt=now; mktCache=null; fetchMktData().then(()=>{ if(appMode==='home') hmPaint(); }); }
-  // FinMind 限流時會缺幾項：每 90 秒補抓一次，最多四次（抓到的有快取，不會重打）
-  if(appMode==='home'&&!HM.loading&&LIVE.retry<4&&now-LIVE.retryAt>90000&&hmGaps()){ LIVE.retry++; LIVE.retryAt=now; hmLoad(); }
+  // FinMind 限流時會缺幾項：總覽與資產顧問每 90 秒補抓一次，最多四次（抓到的有快取，不會重打）
+  const hm=appMode==='home', adv=advOn(); if((hm&&!HM.loading||adv&&!ADV.loading)&&LIVE.retry<4&&now-LIVE.retryAt>90000&&hmGaps(hm?hmList().map(x=>x.t):heldList())){ LIVE.retry++; LIVE.retryAt=now; hm?hmLoad():advLoad(); }
   // 收盤後 FinMind 會陸續補上當天資料：還沒拿到就每 15 分鐘再問一次
   const d=(mktTempData&&mktTempData.dailyDate)||''; if(ses==='closed'&&d&&d<n.date&&now-LIVE.dailyAt>15*60000){ if(LIVE.dailyAt){ LIVE.dailyAt=now; await fetchMarketIndicators(true).catch(()=>null); await pfRefresh(liveTickers(),true); liveRender(); } else LIVE.dailyAt=now; }
 }

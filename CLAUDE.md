@@ -26,6 +26,7 @@ src/
   frameworks.js         機構級分析框架引擎（THRESHOLDS, runInstitutional）
   alerts.js / market.js / networth.js / calculator.js / compare.js
   home.js               總覽儀表板：行情列、會診、走勢、建議、配置、持股與觀察名單、新聞（hmPaint 只重畫有變的區塊）
+  advisor.js            資產顧問：記一筆買賣 → 立刻重算 → 報告（advPaint 只重畫有變的區塊，表單不重畫）
 scripts/
   stock-db.js           精選股票資料庫（6 支：TSMC/MediaTek/Fubon/Delta/NVDA/TSLA）
   validate.sh           語法 + 結構驗證（支援 index.html + src/*.js）
@@ -81,7 +82,7 @@ index.html 設定區的 `const PROXY_URL` 決定 AI 功能如何運作（`MODEL=
 data-nav   第二層                                   appMode
 home       儀表板 / 市場細節                              home, market
 stock      個股分析 / 雙股比較                      stock, compare
-assets     持股 / 健診 / 收支 / 決策紀錄 / 淨資產    portfolio（分頁 pfActiveTab）, networth
+assets     持股 / 資產顧問 / 健診 / 收支 / 決策紀錄 / 淨資產    portfolio（分頁 pfActiveTab）, networth
 calc       —                                        calc
 ```
 
@@ -104,7 +105,7 @@ calc       —                                        calc
 - 個股結論只有一個來源：`buildView()` 的四位分析師（基本面、估值、籌碼、技術）等權平均，少於 3 位有資料不下結論。總覽清單用 `liteReal()`、個股頁用 `fetchReal()`，欄位相同，結論必須一致（E2E 有測）
 - 風控與消息面不投票，只提供提醒
 - 加碼建議只點名大盤型 ETF 或會診偏多的個股，不可和清單的「先不加碼」矛盾（E2E 有測）
-- **缺任何一檔持股的報價（`pfMissing()`），就不算占比、不做紀律檢核、不給買賣數量**
+- **缺任何一檔持股的報價（`pfMissing()`），就不算占比、不做紀律檢核、不給買賣數量**（停損訊號與占比無關，保留但不帶股數）
 - AI 會診 `aiCouncil()` 只在有 Worker 時出現，只送公開的個股數據與新聞標題，不送持股
 
 ### 資產配置（allocPlan）
@@ -156,6 +157,19 @@ calc       —                                        calc
 - **閾值全部集中在 `THRESHOLDS` 物件**（frameworks.js 頂部），調校只改那裡
 - 每個 Signal 掛 `timestamp` + `data_date` + `source_tag`（framework/data/ai）
 - 抓資料 3 檔一批，避免 FinMind 免費版 429
+
+---
+
+## 資產顧問（src/advisor.js）
+
+- 網址 `#portfolio/advisor`。上半是更新持股（`advTrade()` 記一筆，或展開共用的 `pfTableHTML()` 直接改），下半是報告
+- 記帳規則：買進用加權平均成本；原本沒填成本就維持未知；賣出成本不變，賣光移除；美股用 `pfFx` 換算後增減現金；現金不足的部分視為新投入的資金；不計手續費與稅
+- 報告順序：結論 → 更新前後對照 → 最新趨勢對你的影響 → 風險 → 配置 → 逐檔建議 → 新聞。全部是規則推算，結論來自 `allocPlan()` 與 `marketVerdict()`，不另外發明分數
+- 風險 `advRisk()`：以**目前股數**回推近 60 日，與加權指數逐日比；美股收盤在台股之後，要對齊到前一天；至少 40 個共同報酬才計算；不含匯率變動與股息
+- 停損進度 `brokeState()`：破月線先減一半 → `h.cut` 記下日期 → 觀察三個交易日 → 沒站回才建議賣其餘。站回月線或買回就清掉。不可移除，否則賣完一半後會一直被叫再賣一半
+- 每天最後一次報告摘要存 `kaku_report_v1`（最多 90 筆，含在備份），供「跟上次報告比」；報價不齊時不存
+- 盤中自動重算不可清掉表單輸入（E2E 有測）
+- AI 解讀 `advAI()` 只在有 Worker 時出現，送出前 confirm；只送名稱、比重、損益百分比與趨勢，**不送金額、股數、成本**（E2E 有測）
 
 ---
 
@@ -252,7 +266,7 @@ git push origin main
 4. **台股代號**驗證：純數字 4–6 碼 + `.TW` 後綴，上櫃用 `.TWO`
 5. **免責聲明**：每個新功能都要有「僅供參考，非投資建議」（validate.sh 第 6 項會檢查）
 6. **AI 呼叫**：一律用 `callClaude(system, user, maxTokens)`（`src/core.js`），它內含 `getApiEndpoint()`/`getApiHeaders()`、超時、refusal/截斷檢查；不要自己 fetch、不要送 `temperature`（API `2026-10-21` 會 400）
-7. **個人資產資料**僅存在使用者瀏覽器 `localStorage`，不上傳（AI 健診需使用者 confirm 才送摘要）
+7. **個人資產資料**僅存在使用者瀏覽器 `localStorage`，不上傳（資產顧問的 AI 解讀需使用者 confirm 才送摘要）
 8. **資安規則**（validate.sh 第 8 項會檢查）：見下方「資安規範」
 
 ---
