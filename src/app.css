@@ -42,7 +42,7 @@ input,select,textarea{font:inherit;color:var(--ink)}
 .search>svg{position:absolute;left:11px;top:10px;width:16px;height:16px;stroke:var(--ink-3);fill:none;stroke-width:1.7}
 .search input{width:100%;height:36px;padding:0 34px 0 34px;border:1px solid var(--line);border-radius:3px;background:var(--paper);font-size:15px}
 .search input:focus{outline:0;border-color:var(--accent);background:var(--surface)}
-.search input::placeholder{color:var(--ink-3)}
+.search input::placeholder,.fld::placeholder{color:var(--ink-3)}
 .search kbd{position:absolute;right:9px;top:8px;font:500 12px/18px var(--font);color:var(--ink-3);border:1px solid var(--line);border-radius:3px;padding:0 6px;pointer-events:none}
 .search input:focus~kbd{display:none}
 .pop{position:absolute;right:0;top:calc(100% + 6px);min-width:100%;background:var(--surface);border:1px solid var(--line);border-radius:3px;box-shadow:0 10px 30px var(--shadow);padding:6px;z-index:50}
@@ -160,6 +160,15 @@ input,select,textarea{font:inherit;color:var(--ink)}
 .news li:first-child a{border-top:0}.news a:hover{color:var(--accent)}.news small{display:block;font-size:12px;color:var(--ink-3)}
 .spark{display:block;width:100%;height:72px;overflow:visible}
 
+/* ── 資產顧問 ── */
+.adv-f{display:grid;grid-template-columns:auto minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end}
+.adv-f label span{display:block;font-size:12.5px;color:var(--ink-3);margin-bottom:2px}.adv-f .fld{width:100%}.adv-f .seg button{height:34px}
+.adv-o{display:flex;gap:6px 18px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:14px;color:var(--ink-2)}.adv-o label{display:flex;gap:7px;align-items:center}.adv-o input{width:16px;height:16px;accent-color:var(--accent)}
+.adv-e{margin-top:10px;border-top:1px solid var(--line-2);padding-top:10px}.adv-e summary{cursor:pointer;color:var(--ink-2);font-size:14px;width:max-content;max-width:100%}
+.adv-t{list-style:none;margin:6px 0 0;padding:0}.adv-t li{display:grid;grid-template-columns:9px minmax(0,1fr);gap:12px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line-2)}.adv-t li:first-child{border-top:0}
+.adv-t b{font-weight:600}.adv-t p{margin:2px 0 0;font-size:14px;color:var(--ink-2)}
+.adv-d{margin-top:8px}.stats.adv-s{grid-template-columns:repeat(3,1fr);margin:12px 0 0}
+
 /* ── 個股 ── */
 .hero{display:grid;grid-template-columns:300px minmax(0,1fr);gap:28px;align-items:stretch}
 .hero h1{font-size:22px;font-weight:700;margin:0;line-height:1.3}
@@ -203,6 +212,9 @@ input,select,textarea{font:inherit;color:var(--ink)}
   .w-id{grid-column:1;grid-row:1}.w-px{grid-column:2/4;grid-row:1}.w-vt{grid-column:1;grid-row:2;width:auto}.w-vt i{width:30px}
   .w-ac{grid-column:2;grid-row:2;text-align:right}.w-pc{grid-column:3;grid-row:2}.hm-t .w-nx{grid-column:1/4;grid-row:3;width:auto;font-size:13.5px;color:var(--ink-2)}.w-id,.w-px,.w-ac,.w-pc{width:auto}.w-rm{grid-column:3;grid-row:2}
   .stats{grid-template-columns:1fr 1fr}.stats>div{padding:8px 0}.stats>div:nth-child(even){padding-left:16px}.stats>div:nth-child(odd){border-left:0}.stats>div:nth-child(n+3){border-top:1px solid var(--line)}
+  .adv-f{grid-template-columns:1fr 1fr}.adv-f .seg,.adv-f label:first-of-type,.adv-f .btn{grid-column:1/3}.adv-f .seg button{flex:1;height:40px}.adv-f .btn{min-height:44px}.adv-f .fld{font-size:16px;height:42px}
+  .stats.adv-s{grid-template-columns:1fr}.stats.adv-s>div{padding:8px 0!important;border-left:0;border-top:1px solid var(--line)}.stats.adv-s>div:first-child{border-top:0}
+  .adv-d{font-size:14px}
   #toastBox{bottom:74px}
   #bottomNav{position:fixed;inset:auto 0 0;z-index:40;display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
   #bottomNav button{background:none;border:0;border-top:2px solid transparent;margin-top:-1px;padding:7px 0 8px;font-size:12px;color:var(--ink-2);display:flex;flex-direction:column;align-items:center;gap:2px}
@@ -212,6 +224,7 @@ input,select,textarea{font:inherit;color:var(--ink)}
 @media(prefers-reduced-motion:reduce){.fade-in{animation:none}}
 @media print{
   .top,.subnav,#bottomNav,.no-print,button,#toastBox{display:none!important}
+  .w-id button{display:block!important}   /* 清單的標的名稱是按鈕，列印要留著 */
   body{background:#fff;padding:0}.page{max-width:none;padding:0}
   @page{margin:1.5cm}
 }

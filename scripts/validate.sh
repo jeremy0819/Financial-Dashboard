@@ -48,7 +48,7 @@ fi
 
 # 4. 關鍵函式存在（搜尋 index.html + src/ 全部）
 echo -n "  關鍵函式... "
-REQUIRED=(tabHealth tabValuation tabGrowth tabDebate tabDecision tabScenario renderCalc fetchReal renderPortfolio renderHome buildView stockExperts allocPlan livePoll)
+REQUIRED=(tabHealth tabValuation tabGrowth tabDebate tabDecision tabScenario renderCalc fetchReal renderPortfolio renderHome buildView stockExperts allocPlan livePoll advPaint advRisk)
 MISSING=()
 for fn in "${REQUIRED[@]}"; do
   # 搜尋 index.html 和所有 src/*.js
@@ -105,6 +105,15 @@ html = open(sys.argv[1], encoding='utf-8').read()
 bad = [t for t in re.findall(r'<script[^>]+cdn\.jsdelivr\.net[^>]*>', html)
        if 'integrity=' not in t or not re.search(r'@\d+\.\d+\.\d+/', t)]
 sys.exit(1 if bad else 0)
+PY
+# 8c-2. 外部腳本只允許上面檢查過的 jsDelivr；Tailwind 由自家網站提供，內容必須是未改過的原始檔
+python3 - "$HTML" "$SRC" <<'PY' || SEC+=("有未核准的外部腳本，或 src/lib/tailwind-3.4.17.js 與原始檔不符")
+import hashlib, re, sys
+html = open(sys.argv[1], encoding='utf-8').read()
+ext = [u for u in re.findall(r'<script[^>]+src="(https?:)?//([^/"]+)', html) if u[1] != 'cdn.jsdelivr.net']
+sha = hashlib.sha256(open(sys.argv[2] + '/lib/tailwind-3.4.17.js', 'rb').read()).hexdigest()
+ok = not ext and 'cdn.tailwindcss.com' not in html and 'src/lib/tailwind-3.4.17.js' in html
+sys.exit(0 if ok and sha == '176e894661aa9cdc9a5cba6c720044cbbf7b8bd80d1c9a142a7c24b1b6c50d15' else 1)
 PY
 # 8d. target=_blank 必須有 rel=noopener
 python3 - "$HTML" "$SRC" <<'PY' || SEC+=("target=_blank 缺 rel=noopener")

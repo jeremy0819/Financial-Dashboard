@@ -55,7 +55,7 @@ function lsGet(key,fallback){
 function lsGetStr(key){ try{ return cleanDeep(String(localStorage.getItem(key)||'')); }catch(e){ return ''; } }
 
 // ─── 本機備份 / 還原（資料永遠不離開你的裝置；Worker token 不納入備份）────
-function backupKeys(){ return [PF_KEY,UI_KEY,DARK_KEY,GOAL_KEY,ALERT_KEY,NW_KEY,PL_KEY,SF_KEY,DL_KEY]; }
+function backupKeys(){ return [PF_KEY,UI_KEY,DARK_KEY,GOAL_KEY,ALERT_KEY,NW_KEY,PL_KEY,SF_KEY,DL_KEY,RP_KEY]; }
 function exportBackup(){
   const data={app:'kaku-finance-os',version:VERSION,exported:new Date().toISOString(),items:{}};
   backupKeys().forEach(k=>{ try{ const v=localStorage.getItem(k); if(v!=null) data.items[k]=v; }catch(e){} });
@@ -227,13 +227,16 @@ function searchKey(e){
   else if(e.key==='Escape'){ searchClose(); e.target.blur(); }
   else if(e.key==='Enter') searchSubmit(e.target.value.trim());
 }
+// 代號或中文名稱 → 標準代號；找不到回傳空字串
+async function symResolve(q){
+  let hit=searchFind(q); const exact=h=>h.find(([t,n])=>t.replace(/\.TWO?$/,'')===q.toUpperCase()||t===q.toUpperCase()||n===q);
+  if(!exact(hit)&&/[^\x00-\x7f]|^\d/.test(q)){ await symLoad(); hit=searchFind(q); }
+  const pick=exact(hit)||(/[^\x00-\x7f]/.test(q)?hit[0]:null); return pick?pick[0]:pfNorm(q);
+}
 async function searchSubmit(q){
   if(searchSel>=0&&searchHits[searchSel]) return searchGo(searchHits[searchSel][0]);
   if(!q) return;
-  let hit=searchFind(q);
-  const exact=h=>h.find(([t,n])=>t.replace(/\.TWO?$/,'')===q.toUpperCase()||t===q.toUpperCase()||n===q);
-  if(!exact(hit)&&/[^\x00-\x7f]|^\d/.test(q)){ await symLoad(); hit=searchFind(q); }
-  const pick=exact(hit)||(/[^\x00-\x7f]/.test(q)?hit[0]:null), t=pick?pick[0]:pfNorm(q);
+  const t=await symResolve(q);
   if(!t){ toast('找不到「'+q+'」，請改用代號查詢','warn'); return; }
   searchGo(t);
 }
@@ -275,7 +278,7 @@ function pfLoad(){
   if(!Array.isArray(PF.holdings)) PF.holdings=[];
   PF.holdings=PF.holdings.filter(h=>h&&typeof h==='object').map(h=>({...h,ticker:pfNorm(h.ticker),
     track:['core','satellite','defense'].includes(h.track)?h.track:'satellite',
-    shares:Math.max(0,+h.shares||0),cost:Math.max(0,+h.cost||0)}));
+    shares:Math.max(0,+h.shares||0),cost:Math.max(0,+h.cost||0),cut:/^\d{4}-\d\d-\d\d$/.test(h.cut||'')?h.cut:undefined}));
   PF.cash=Math.max(0,+PF.cash||0);
   quoteLoad();   // 上次的收盤價先顯示，再於背景更新
 }
@@ -287,7 +290,7 @@ function pfNorm(t){ t=String(t||'').trim().toUpperCase().replace(/[^A-Z0-9.\-^]/
 // 7 個內部模式歸成 4 組；同組頁面用次導覽切換（資產組把持股分頁攤平成同一層）
 const NAV_GROUP={home:'home',market:'home',stock:'stock',compare:'stock',portfolio:'assets',networth:'assets',calc:'calc'};
 const SUB_NAV={home:[['home','儀表板'],['market','市場細節']],stock:[['stock','個股分析'],['compare','雙股比較']],
-  assets:[['portfolio/holdings','持股'],['portfolio/health','健診'],['portfolio/cash','收支'],['portfolio/decisions','決策紀錄'],['networth','淨資產']]};
+  assets:[['portfolio/holdings','持股'],['portfolio/advisor','資產顧問'],['portfolio/health','健診'],['portfolio/cash','收支'],['portfolio/decisions','決策紀錄'],['networth','淨資產']]};
 const MODE_TITLE={home:'總覽',market:'市場',stock:'個股分析',compare:'雙股比較',portfolio:'我的持股',networth:'淨資產',calc:'試算'};
 const PANEL_OF={home:'homePanel',portfolio:'portfolio',calc:'calcPanel',networth:'networthPanel',market:'marketPanel',compare:'comparePanel'};
 function navTo(k){ const [m,t]=k.split('/'); if(t) pfActiveTab=t; setMode(m); }
