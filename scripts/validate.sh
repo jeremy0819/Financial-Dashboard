@@ -48,7 +48,7 @@ fi
 
 # 4. 關鍵函式存在（搜尋 index.html + src/ 全部）
 echo -n "  關鍵函式... "
-REQUIRED=(tabHealth tabValuation tabGrowth tabDebate tabDecision tabScenario renderCalc fetchReal renderPortfolio)
+REQUIRED=(tabHealth tabValuation tabGrowth tabDebate tabDecision tabScenario renderCalc fetchReal renderPortfolio renderHome buildView stockExperts allocPlan livePoll)
 MISSING=()
 for fn in "${REQUIRED[@]}"; do
   # 搜尋 index.html 和所有 src/*.js

@@ -3,8 +3,8 @@
 ## 這是什麼專案
 
 GitHub Pages 靜態網站，個人自用投資工具。  
-輸入台股/美股代號 → 抓 FinMind 日收盤 → 六層次分析報告 + 個人資產分析 + 投資計算器。  
-目前版本：**v9.2**
+即時儀表板（行情 + 專家會診 + 後續建議 + 資產配置 + 新聞）→ 個股會診與六層次分析 → 個人資產 → 投資試算。  
+目前版本：**v11.0**
 
 Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 
@@ -13,17 +13,18 @@ Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 ## 檔案架構
 
 ```
-index.html              殼（HTML + CSS + CSP + DB + 全域常數）
+index.html              殼（HTML + CSP + DB + 全域常數）；VERSION / DB_DATE / TRACKS 在這裡
 src/
-  core.js               核心工具 + 資安工具（esc, cleanDeep, lsGet, pfNorm, callClaude, 備份還原, toast）+ 導覽（setMode, NAV_GROUP/SUB_NAV/MODE_HEAD, 最近查詢, uiSave/Restore）
-  analysis.js           fmGet（快取+合併+限流提示）+ 六層次分析 + callAI/sanitizeAI
-  portfolio.js          個人資產（renderPortfolio, pfCompute, P&L, 沉沒基金, 決策紀錄）
-  frameworks.js         機構級分析框架引擎（THRESHOLDS, fwTechnical/Risk/Diversification/Value/GrowthDividend/Sentiment, runInstitutional）
-  alerts.js             價格警報（getAlerts, checkAlerts, renderAlerts）
-  market.js             市場快報（fetchMktData, renderMarket）
-  networth.js           淨資產追蹤（renderNetworth, nwDrawPie, nwDrawLine）
-  calculator.js         投資計算器（renderCalc）
-  compare.js            比較分析（renderComparePanel, runCompare, displayCompare）
+  theme.js              Tailwind 設定：把 slate/blue/rose… 對應到 CSS 變數（接在 Tailwind CDN 之後載入）
+  live.js               即時層：Fugle 盤中報價、輪詢節奏與額度帳本、開收盤判斷、金鑰設定視窗
+  experts.js            專家會診（個股六位、大盤六位）、後續建議 stockPlan、資產配置 allocPlan、個股基本資料快取、新聞
+  app.css               設計系統：顏色變數（淺色白模 / 深色藍曬圖）+ 所有元件 class
+  core.js               資安工具、callClaude、備份還原、cv()/chartTheme()、導覽、全站搜尋、網址 hash
+  analysis.js           fmGet（快取+合併）、adjSplit 分割還原、fetchReal、規則引擎 buildChecks/buildView、六層次分析
+  portfolio.js          報價快取 pfQuote/pfRefresh、pfCompute（美股換算台幣）、紀律檢核 pfRules、市場指標與溫度計、收支、決策紀錄
+  frameworks.js         機構級分析框架引擎（THRESHOLDS, runInstitutional）
+  alerts.js / market.js / networth.js / calculator.js / compare.js
+  home.js               總覽儀表板：行情列、會診、走勢、建議、配置、持股與觀察名單、新聞（hmPaint 只重畫有變的區塊）
 scripts/
   stock-db.js           精選股票資料庫（6 支：TSMC/MediaTek/Fubon/Delta/NVDA/TSLA）
   validate.sh           語法 + 結構驗證（支援 index.html + src/*.js）
@@ -71,25 +72,54 @@ index.html 設定區的 `const PROXY_URL` 決定 AI 功能如何運作（`MODEL=
 
 ---
 
-## 導覽與應用模式（前端 UI，v9.2 簡化版）
+## 導覽與應用模式
 
-6 個內部模式收成 **4 個導覽分組**：桌面是左側欄，手機是底部導覽列（`#bottomNav`）＋ ☰ 抽屜（深色模式 / 備份 / 還原 / Worker token）。
-同組的兩個模式用頁首的分段按鈕（`#subNav`）切換。全部經 `setMode(m)`（`src/core.js`），未知模式回退 `stock`。
+頂部導覽 4 組（手機在底部 `#bottomNav`），第二層是 `#subNav`。全部經 `setMode(m)` / `navTo('portfolio/health')`（`src/core.js`）。
 
 ```
-分組 data-nav   模式 appMode   畫面
-📈 stock        stock          個股分析：頁首下方搜尋列 #stockBar → 六層次分析 Tab；無結果時顯示歡迎頁（最近查詢 / 熱門標的 / 工具捷徑）
-                compare        雙股比較：雷達圖 + 指標對比
-💼 assets       portfolio      我的持股：4 分頁 → 📊 持股 / 🩺 健診 / 💵 收支 / 📈 決策紀錄
-                networth       淨資產：每月快照 + 趨勢圖
-🌍 market       market         台股溫度計 + 匯率 / 加密 / 恐懼貪婪（單一來源失敗不影響其他）
-🧮 calc         calc           複利 / 定期定額 / 72法則 / 台灣定存
+data-nav   第二層                                   appMode
+home       儀表板 / 市場細節                              home, market
+stock      個股分析 / 雙股比較                      stock, compare
+assets     持股 / 健診 / 收支 / 決策紀錄 / 淨資產    portfolio（分頁 pfActiveTab）, networth
+calc       —                                        calc
 ```
 
-- 個人資產分頁內容：**持股**＝持股表 + 配置圓餅 + 紀律檢核 + 配置建議 + 價格警報；**健診**＝機構健診 + 衛星停損 + 風險熱力圖（+ AI 健診，僅 Worker 模式）；**收支**＝月度報表 + 沉沒基金；**決策紀錄**
-- 舊分頁名仍可傳給 `pfSwitchTab`（`PF_TAB_ALIAS`：inst/stoploss→health、monthly/sinking→cash、mkttemp→holdings）
-- 新增模式時要同步改 `MODE_HEAD`、`NAV_GROUP`、`PANEL_OF`（必要時 `SUB_NAV`），以及側欄 + 底部導覽的按鈕
-- 介面原則：每頁只有一個標題（在頁首），不重複放標題列；不加人工延遲；靜態「市場觀察」類文字不放（會過時）；漲跌色一律台灣慣例紅漲綠跌（含加密貨幣）
+- 網址 hash 可直達：`#stock/2330.TW`、`#portfolio/health`；沒有 hash 時進總覽
+- 全站搜尋（`/` 鍵）吃代號或中文名稱，名單來自 `TaiwanStockInfo`
+- 新增模式要同步改 `NAV_GROUP`、`SUB_NAV`、`MODE_TITLE`、`PANEL_OF` 與 index.html 的面板
+
+### 即時層（src/live.js）
+
+- 盤中報價用 **Fugle 官方行情 API**（免費方案每分鐘 60 次，瀏覽器可直連）。金鑰由使用者自己填，只存 `localStorage` 的 `kaku_fugle_key`，只用標頭送往 `api.fugle.tw`；**不進備份、不進 git、不放網址**
+- 不要改抓證交所網站的 MIS 資料：證交所要求對外提供行情須簽約
+- `livePoll()` 每輪抓「加權指數 + 這一頁的標的」；`LIVE.sent` 是額度帳本，過去 60 秒最多 58 次。新增呼叫一律走 `fugleGet()`
+- 盤中（台北 09:00–13:30 平日）才輪詢；其他時間只抓一次；回傳日期不是今天就標「休市」，不可冒充盤中。分頁在背景時暫停
+- 試撮價（`isTrial`）不是成交價，不採用
+- 日線後面接盤中價用 `liveSeries()`；原始日線留在 `dayCloses` / `_day`，不可直接改
+
+### 專家會診（src/experts.js）
+
+- 是固定規則，不是 AI：畫面要標「規則推算」；每位專家的話都要帶出實際數字，沒資料就說沒資料
+- 個股結論只有一個來源：`buildView()` 的四位分析師（基本面、估值、籌碼、技術）等權平均，少於 3 位有資料不下結論。總覽清單用 `liteReal()`、個股頁用 `fetchReal()`，欄位相同，結論必須一致（E2E 有測）
+- 風控與消息面不投票，只提供提醒
+- 加碼建議只點名大盤型 ETF 或會診偏多的個股，不可和清單的「先不加碼」矛盾（E2E 有測）
+- **缺任何一檔持股的報價（`pfMissing()`），就不算占比、不做紀律檢核、不給買賣數量**
+- AI 會診 `aiCouncil()` 只在有 Worker 時出現，只送公開的個股數據與新聞標題，不送持股
+
+### 資產配置（allocPlan）
+
+- 目標：保守 50/15/35、穩健 60/20/20、積極 60/25/15（核心 / 衛星 / 現金，占總資產）；台股溫度偏熱時現金 +5、偏冷時核心 +5
+- 分母：核心與衛星的 70–80% / 20–30% 是**占股票部位**；現金、單檔、產業是**占總資產**。全部都用總資產的話，70+20+15 > 100，永遠不可能同時通過
+- 純數字代號的 ETF（0050、00878…）不套單一個股上限；槓桿、反向、債券 ETF（代號有字母）照樣限制
+- 總覽沒有持股時顯示觀察名單與可投入金額試算，**不放示範組合或任何虛構數據**
+
+### 設計規則
+
+- 顏色只用 CSS 變數；canvas / Chart.js 用 `cv('accent')`、`alpha()` 取值，不寫死色碼
+- 紅漲綠跌只用 `c-up` / `c-down`（`upCls()`）；好壞狀態用 good / warn / bad（藍 / 褐 / 橘），兩者不可混用
+- 圖表的類別序列一律用 `--s1` / `--s2` / `--s3`（核心、衛星、現金同序），不用文字色；改色碼要重跑配色檢查（淺色對 `#f6f9f9`、深色對 `#153b67`）
+- 主要操作只有一個藍色按鈕（`.btn.pri`）；不用 emoji 當圖示；內文最小 12px，文字對比 ≥ 4.5
+- 每頁一個標題、不加人工延遲、不放會過時的靜態「市場觀察」
 
 ---
 
@@ -98,6 +128,12 @@ index.html 設定區的 `const PROXY_URL` 決定 AI 功能如何運作（`MODEL=
 - **FinMind API**：`https://api.finmindtrade.com/api/v4/data`，CORS 開放，免金鑰
 - 台股代號格式：`2330.TW`（上市）、`6669.TWO`（上櫃）
 - 美股直接用代號：`NVDA`、`TSLA`
+- 大盤用 dataset：`TaiwanStockPrice` data_id=`TAIEX`、`TaiwanStockTotalInstitutionalInvestors`、`TaiwanStockTotalMarginPurchaseShortSale`（後兩者不帶 data_id）
+- 新聞 `TaiwanStockNews` 一次只回一天；要濾掉「爆料同學會」貼文、只收 http(s) 連結
+- FinMind 價格**沒有還原分割**（例：2327、6669），算均線與報酬前一定要過 `adjSplit()`
+- 報價快取 `kaku_quote_v1`，30 分鐘內不重抓；個股基本資料與總經快取 `kaku_facts_v1`（4 小時 / 2 小時）
+- 總經用 dataset：`TaiwanExchangeRate`（USD）、`GovernmentBondsYield`（United States 10-Year）、`USStockPrice`（^GSPC、^SOX、TSM）
+- 限流（402）時總覽每 90 秒補抓缺的項目，最多四次
 - 機構健診用 dataset：`TaiwanStockPrice`（200日收盤→MA/RSI）、`TaiwanStockPER`（PE/PB/殖利率）
 
 ---
@@ -132,6 +168,10 @@ Tab 3  多空辯論   tabDebate()    bull[] / bear[] / 分析師共識
 Tab 4  投資決策   tabDecision()  BUY/HOLD/AVOID + 催化劑/風險
 Tab 5  情境分析   tabScenario()  樂觀/基準/悲觀 + 升息情境
 ```
+
+傾向（偏多 / 中性 / 偏空）由 `buildView()` 依真實數據規則推算，至少 3 個面向有資料才給；**不得用亂數或預設值補分數**（v9.2 以前的 `fallback()` 就是這樣，已移除）。
+
+精選股觀點有日期（`DB_DATE`）；現價偏離撰寫時超過 25% 時，`dbStale()` 會隱藏合理價與目標價。更新 DB 時要一起改 `DB_DATE`。
 
 `renderTabContent` 的 `fns` 陣列（`src/analysis.js`）必須與上述 Tab 順序完全對應。
 
@@ -232,8 +272,8 @@ git push origin main
 - **CDN**：jsDelivr 腳本必須鎖完整版本 + `integrity` + `crossorigin="anonymous"`（目前 Chart.js 4.6.2）。Tailwind Play CDN 無法 SRI，是已知殘餘風險
 - **`'unsafe-inline'`**：因大量 inline `onclick`，script-src 暫時保留；要移除需先把事件改成 `addEventListener`
 - `target="_blank"` 必須加 `rel="noopener noreferrer"`；全站 `referrer: no-referrer`
-- **本機備份**：`exportBackup()` / `importBackup()` 只處理 `backupKeys()` 白名單內的 key，**不含** Worker token；還原前每筆都 parse + `cleanDeep`
-- src 腳本帶 `?v=9.2` cache-busting，改版時與 `VERSION` 一起更新
+- **本機備份**：`exportBackup()` / `importBackup()` 只處理 `backupKeys()` 白名單內的 key，**不含** Worker token 與 Fugle 金鑰；還原前每筆都 parse + `cleanDeep`
+- src 腳本帶 `?v=11.0` cache-busting，改版時與 `VERSION` 一起更新
 
 ---
 

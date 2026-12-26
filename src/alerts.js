@@ -10,18 +10,17 @@ function saveAlerts(a){ try{ localStorage.setItem(ALERT_KEY,JSON.stringify(a)); 
 
 function alertRequestPermission(){
   if(!('Notification' in window)){ toast('此瀏覽器不支援通知','warn'); return; }
-  Notification.requestPermission().then(p=>{ toast(p==='granted'?'✅ 通知權限已開啟':'❌ 通知未授權',p==='granted'?'success':'warn'); });
+  Notification.requestPermission().then(p=>{ toast(p==='granted'?'通知已開啟':'瀏覽器沒有允許通知',p==='granted'?'info':'warn'); if(appMode==='portfolio') renderPortfolio(); });
 }
 
 function alertFire(ticker, name, type, targetPrice, currentPrice){
   const title=`${name||ticker} 價格警報`;
   const body=`${type==='above'?'突破':'跌破'}目標價 ${targetPrice}（現價 ${currentPrice.toFixed(2)}）`;
-  if(Notification.permission==='granted'){
-    new Notification(title,{body,icon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">📊</text></svg>'});
-  }
-  toast(`🔔 ${title}: ${body}`,type==='above'?'success':'warn');
+  if('Notification' in window&&Notification.permission==='granted'){ try{ new Notification(title,{body}); }catch(e){} }
+  toast(`${title}：${body}`,'warn');
 }
 
+function alertHit(a){ const q=pfPrices[a.ticker]; return !!(a.enabled&&q&&q.price!=null&&(a.type==='above'?q.price>=a.targetPrice:q.price<=a.targetPrice)); }
 function checkAlerts(){
   const alerts=getAlerts().filter(a=>a.enabled);
   alerts.forEach(a=>{
@@ -41,33 +40,10 @@ function checkAlerts(){
 }
 
 function renderAlerts(){
-  const alerts=getAlerts();
-  const perm=('Notification' in window)?Notification.permission:'denied';
-  const permBanner=perm!=='granted'?`<div class="mb-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center justify-between">
-    <p class="text-xs text-amber-700">需要授權才能發送瀏覽器通知</p>
-    <button onclick="alertRequestPermission()" class="text-xs px-2 py-1 bg-amber-600 text-white rounded font-bold hover:bg-amber-500">開啟通知</button>
-  </div>`:'';
-  const rows=alerts.map((a,i)=>`<div class="flex items-center gap-2 py-1.5 border-b border-slate-100 last:border-0 text-xs">
-    <input type="checkbox" ${a.enabled?'checked':''} onchange="alertToggle(${i},this.checked)" class="rounded">
-    <span class="font-mono font-bold text-slate-700 w-20">${esc(a.ticker)}</span>
-    <span class="text-slate-500">${a.type==='above'?'突破':'跌破'}</span>
-    <span class="font-bold tabular-nums text-slate-800">${esc(a.targetPrice)}</span>
-    <span class="ml-auto"><button onclick="alertDel(${i})" class="text-slate-300 hover:text-red-500">✕</button></span>
-  </div>`).join('');
-  return `<div class="space-y-3">
-    <p class="text-xs font-bold text-slate-600">🔔 價格警報設定</p>
-    ${permBanner}
-    ${alerts.length?`<div>${rows}</div>`:'<p class="text-xs text-slate-400">尚無警報。在下方新增。</p>'}
-    <div class="flex gap-1.5 flex-wrap items-end">
-      <input id="alertTicker" placeholder="代號 (2330.TW)" class="bg-slate-50 border border-slate-200 rounded px-2 py-1.5 text-xs font-mono w-28 focus:outline-none focus:border-blue-400">
-      <select id="alertType" class="bg-slate-50 border border-slate-200 rounded px-2 py-1.5 text-xs focus:outline-none">
-        <option value="above">突破 ▲</option><option value="below">跌破 ▼</option>
-      </select>
-      <input id="alertPrice" type="number" placeholder="目標價" class="bg-slate-50 border border-slate-200 rounded px-2 py-1.5 text-xs w-24 text-right tabular-nums focus:outline-none focus:border-blue-400">
-      <button onclick="alertAdd()" class="px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded hover:bg-blue-500">＋ 新增</button>
-    </div>
-    <p class="text-[11px] text-slate-400">警報在「更新報價」後觸發，需保持頁面開啟。⚠️ 非盤中即時，以日收盤為準。</p>
-  </div>`;
+  const list=getAlerts(), perm=('Notification' in window)?Notification.permission:'denied';
+  return H('價格警報')+(list.length?`<div class="mb-3">${list.map((a,i)=>`<div class="flex items-center gap-3 py-2 border-b border-slate-100"><input type="checkbox" ${a.enabled?'checked':''} onchange="alertToggle(${i},this.checked)" aria-label="啟用"><b>${esc(symName(a.ticker)||a.ticker)}</b><span>${a.type==='above'?'漲到':'跌到'} ${esc(a.targetPrice.toLocaleString())}</span>${alertHit(a)?'<span class="c-warn font-semibold">已觸及</span>':''}<button class="ml-auto c-mute" style="background:none;border:0;font-size:18px" onclick="alertDel(${i})" aria-label="刪除警報">×</button></div>`).join('')}</div>`:'')
+    +`<div class="flex gap-2 flex-wrap"><input id="alertTicker" class="fld" style="width:96px" placeholder="代號" aria-label="警報代號"><select id="alertType" class="fld" style="width:84px" aria-label="警報方向"><option value="above">漲到</option><option value="below">跌到</option></select><input id="alertPrice" class="fld" style="width:104px" type="number" placeholder="價格" aria-label="警報價格"><button onclick="alertAdd()" class="btn">新增</button></div>
+    <p class="text-xs c-mute mt-2">每次更新報價時檢查；接上盤中報價後會用即時價判斷。${perm==='default'?'<button class="link" onclick="alertRequestPermission()">開啟瀏覽器通知</button>':''}</p>`;
 }
 
 function alertAdd(){
@@ -79,7 +55,7 @@ function alertAdd(){
   all.push({id:Date.now(),ticker,type,targetPrice:price,enabled:true,lastFired:null});
   saveAlerts(all);
   renderPortfolio();
-  toast(`已新增警報：${ticker} ${type==='above'?'突破':'跌破'} ${price}`,'success');
+  pfQuote(ticker).then(()=>{ if(appMode==='portfolio') renderPortfolio(); checkAlerts(); });
 }
 function alertDel(i){ const a=getAlerts(); a.splice(i,1); saveAlerts(a); renderPortfolio(); }
 function alertToggle(i,v){ const a=getAlerts(); if(a[i]) a[i].enabled=v; saveAlerts(a); }

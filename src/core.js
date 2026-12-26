@@ -8,13 +8,18 @@ function todayStr(){ const d=new Date(); return `${d.getFullYear()}/${pad(d.getM
 
 // ─── TOAST 輕量通知（取代 alert）─────────────────────────
 function toast(msg,type='info'){
-  const colors={info:'bg-slate-800',success:'bg-emerald-600',warn:'bg-amber-500',error:'bg-rose-600'};
   const el=document.createElement('div');
-  el.className=`${colors[type]||colors.info} text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg fade-in`;
+  el.className='toast fade-in '+(['warn','error'].includes(type)?type:'');
   el.textContent=msg;
   document.getElementById('toastBox').appendChild(el);
-  setTimeout(()=>{ el.style.transition='opacity .3s'; el.style.opacity='0'; setTimeout(()=>el.remove(),300); },2600);
+  setTimeout(()=>{ el.style.transition='opacity .3s'; el.style.opacity='0'; setTimeout(()=>el.remove(),300); },3000);
 }
+// 目前主題的實際色值（canvas / Chart.js 不吃 CSS 變數）
+function cv(name){ return getComputedStyle(document.documentElement).getPropertyValue('--'+name).trim()||'#888'; }
+function alpha(hex,a){ const h=hex.replace('#',''); return /^[0-9a-f]{6}$/i.test(h)?`rgba(${parseInt(h.slice(0,2),16)},${parseInt(h.slice(2,4),16)},${parseInt(h.slice(4,6),16)},${a})`:hex; }
+function chartTheme(){ if(typeof Chart==='undefined') return;
+  Chart.defaults.color=cv('ink-2'); Chart.defaults.borderColor=cv('line-2'); Chart.defaults.font.family="'Barlow Semi Condensed','Noto Sans TC',sans-serif"; Chart.defaults.font.size=12;
+  Chart.defaults.plugins.legend.labels.boxWidth=10; Chart.defaults.plugins.legend.labels.boxHeight=2; }
 
 // ─── 資安工具（v9.1）─────────────────────────────────────
 // 規則：任何「使用者輸入 / localStorage / 外部 API / AI 回應」字串插進 innerHTML 前，一律經過 esc()
@@ -59,7 +64,7 @@ function exportBackup(){
   a.download=`finance-os-backup-${new Date().toISOString().slice(0,10)}.json`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  toast('💾 備份已下載（含個人持股，請勿上傳到公開位置）','success');
+  toast('備份已下載（含個人持股，請勿上傳到公開位置）','success');
 }
 function importBackup(input){
   const f=input.files&&input.files[0]; input.value='';
@@ -79,7 +84,7 @@ function importBackup(input){
       if(!clean.length) throw new Error('備份檔沒有可還原的資料');
       if(!confirm(`將覆蓋本機 ${clean.length} 類資料（持股 / 淨資產 / 警報…），確定還原？`)) return;
       clean.forEach(([k,v])=>localStorage.setItem(k,v));
-      toast('✅ 已還原，重新載入中…','success');
+      toast('已還原，重新載入中…','success');
       setTimeout(()=>location.reload(),600);
     }catch(e){ toast('還原失敗：'+(e.message||'檔案無效'),'error'); }
   };
@@ -96,36 +101,22 @@ function daysAgo(n){ const d=new Date(); d.setDate(d.getDate()-n); return `${d.g
 function fmtNum(n){ return Math.round(n).toLocaleString('zh-TW'); }
 
 // ─── RENDER HELPERS ──────────────────────────────────────
-function card(inner,extra=''){ return `<div class="bg-white border border-slate-200 rounded-xl p-4 transition-shadow hover:shadow-sm ${extra}">${inner}</div>`; }
-function badge(label,type='info'){
-  const map={info:'bg-blue-100 text-blue-800',success:'bg-emerald-100 text-emerald-800',danger:'bg-red-100 text-red-800',warning:'bg-amber-100 text-amber-800'};
-  return `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${map[type]||map.info}">${label}</span>`;
-}
-function metaRow(icon,label,val){
-  return `<div class="flex gap-2.5 py-2 border-b border-slate-100 last:border-0"><span class="text-base mt-0.5">${icon}</span><div><p class="text-xs text-slate-400">${label}</p><p class="text-sm text-slate-800 font-medium">${val}</p></div></div>`;
-}
+function card(inner,extra=''){ return `<div class="sheet ${extra}">${inner}</div>`; }
+function metaRow(label,val){ return `<div class="py-2 border-b border-slate-100 last:border-0"><p class="text-xs text-slate-400">${label}</p><p>${val}</p></div>`; }
 function pct(v){ return v==null?'—':(v>=0?'+':'')+v.toFixed(1)+'%'; }
 function fmtDate(s){ return s?s.slice(5):''; }                       // YYYY-MM-DD → MM-DD
 
-// ─── V7.0 判斷來源標籤（三分流）───────────────────────────
-function srcBadge(type, date){
-  const cfg={
-    framework:{icon:'🧠',label:'框架推論',bg:'bg-blue-100',tc:'text-blue-700',conf:'MED'},
-    data:{icon:'📊',label:'即時數據',bg:'bg-sky-100',tc:'text-sky-700',conf:'HIGH'},
-    ai:{icon:'🤖',label:'AI 生成',bg:'bg-purple-100',tc:'text-purple-700',conf:'MED'}
-  };
-  const c=cfg[type]||cfg.framework;
-  const ds=date?` · ${fmtDate(date)}`:'';
-  const confCls=c.conf==='HIGH'?'text-emerald-600':c.conf==='MED'?'text-amber-600':'text-slate-400';
-  return `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${c.bg} ${c.tc} ml-1 inline-flex items-center gap-1 shrink-0">${c.icon} ${c.label}<span class="${confCls} font-mono text-[9px]">[${c.conf}]${ds}</span></span>`;
+// ─── 來源標籤：每個結論都標明是「數據」「規則」還是「AI / 人工觀點」────
+function srcBadge(type,date){
+  const L={framework:'規則推算',data:'FinMind',ai:'AI 生成',db:'人工觀點'}[type]||'規則推算';
+  return `<span class="src">${L}${date?' '+esc(fmtDate(String(date))):''}</span>`;
 }
-function dataBadge(date){ return srcBadge('data', date); }
-function staticBadge(src){ return srcBadge(src==='ai'?'ai':'framework'); }
+function dataBadge(date){ return srcBadge('data',date); }
 
-// 台股慣例 紅漲綠跌：正→紅(rose) 負→綠(emerald)
-function upCls(v){ return v==null?'text-slate-800':v>0?'text-rose-600':v<0?'text-emerald-600':'text-slate-500'; }
-function toneCls(t){ return t==='good'?'bg-emerald-50 border-emerald-200 text-emerald-700':t==='bad'?'bg-rose-50 border-rose-200 text-rose-700':'bg-amber-50 border-amber-200 text-amber-700'; }
-function signalPill(s){ return s?`<div class="rounded-lg border p-2.5 ${toneCls(s.tone)}"><p class="text-xs font-bold">${s.label}</p><p class="text-[11px] opacity-80 mt-0.5">${s.note}</p></div>`:''; }
+// 台股慣例 紅漲綠跌
+function upCls(v){ return v==null?'c-flat':v>0?'c-up':v<0?'c-down':'c-flat'; }
+function sgn(v,d=2,unit=''){ return v==null||!Number.isFinite(+v)?'—':(v>0?'+':'')+(+v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})+unit; }
+function dot(tone){ return `<i class="dot ${tone==='bad'||tone==='danger'?'dot-bad':tone==='warn'?'dot-warn':tone==='good'?'':'dot-na'}"></i>`; }
 
 // ─── API HELPERS ─────────────────────────────────────────
 const API_VERSION='2026-10-21';              // 已移除 temperature 等取樣參數（此版本起送了會 400）
@@ -157,7 +148,7 @@ async function callClaude(system,user,maxTokens=8000){
 }
 function setProxyToken(v){
   try{ v=String(v||'').trim(); if(v) localStorage.setItem(PROXY_TOKEN_KEY,v); else localStorage.removeItem(PROXY_TOKEN_KEY);
-    toast(v?'🔐 Worker token 已存於本機':'已清除 Worker token','success'); }catch(e){ toast('無法儲存 token','error'); }
+    toast(v?'Worker token 已存於本機':'已清除 Worker token','success'); }catch(e){ toast('無法儲存 token','error'); }
 }
 function getApiEndpoint(){ return PROXY_URL?`${PROXY_URL}/v1/messages`:'https://api.anthropic.com/v1/messages'; }
 function isAIReady(){
@@ -165,16 +156,7 @@ function isAIReady(){
   const k=document.getElementById('apiKey')?.value.trim()||'';
   return k.startsWith('sk-ant-')&&k.length>20;
 }
-function checkApiKey(){
-  if(PROXY_URL) return;
-  const k=document.getElementById('apiKey')?.value.trim()||'';
-  const st=document.getElementById('apiStatus');
-  if(!st) return;
-  if(k.startsWith('sk-ant-')&&k.length>20){ st.textContent='質化分析：AI'; st.className='text-xs text-emerald-400 font-mono'; }
-  else if(k.length>0){ st.textContent='金鑰格式錯誤'; st.className='text-xs text-red-400 font-mono'; }
-  else { st.textContent='質化分析：DB'; st.className='text-xs text-slate-600 font-mono'; }
-}
-// proxy 模式：側欄顯示「AI 已啟用」+ Worker 存取 token 欄（token 只存本機 localStorage）
+// proxy 模式：設定選單顯示「AI 已啟用」+ Worker 存取 token 欄（token 只存本機 localStorage）
 (function initProxyUI(){
   if(!PROXY_URL) return;
   document.addEventListener('DOMContentLoaded',()=>{
@@ -182,73 +164,109 @@ function checkApiKey(){
     if(!sec) return;
     let has=false; try{ has=!!localStorage.getItem(PROXY_TOKEN_KEY); }catch(e){}
     sec.classList.remove('hidden');
-    sec.innerHTML=`<div class="bg-emerald-900/30 border border-emerald-700 rounded-lg px-3 py-2">
-      <p class="text-xs text-emerald-400 font-bold">✓ AI 分析（雲端代理）</p>
-      <input id="proxyTok" type="password" autocomplete="off" placeholder="${has?'token 已設定（輸入可更換）':'Worker 存取 token（選填）'}"
-        onchange="setProxyToken(this.value);this.value=''"
-        class="mt-1.5 w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-white text-[10px] font-mono focus:outline-none focus:border-emerald-500">
-    </div>`;
+    sec.innerHTML=`<p style="margin-bottom:0">AI 分析已啟用</p><div style="padding:4px 10px 6px"><input id="proxyTok" type="password" autocomplete="off" aria-label="Worker 存取 token" placeholder="${has?'token 已設定，輸入可更換':'Worker 存取 token（選填）'}"
+        onchange="setProxyToken(this.value);this.value=''" class="w-full border border-slate-200 rounded px-2 py-1.5 text-xs" style="background:var(--paper)"></div>`;
   });
 })();
 
-// ─── UI STATE ────────────────────────────────────────────
-function toggleSidebar(show){
-  const sb=document.getElementById('sidebar'), bd=document.getElementById('backdrop');
-  const open = show===undefined ? sb.classList.contains('-translate-x-full') : show;
-  sb.classList.toggle('-translate-x-full',!open);
-  bd.classList.toggle('hidden',!open);
+// ─── 設定選單 / 主題 ─────────────────────────────────────
+function menuToggle(show){
+  const p=document.getElementById('menuPop'); const open=show===undefined?p.hidden:show;
+  p.hidden=!open; document.getElementById('menuBtn').setAttribute('aria-expanded',String(open));
 }
 function toggleDark(){
   const isDark=document.documentElement.classList.toggle('dark');
   try{ localStorage.setItem(DARK_KEY,isDark?'1':'0'); }catch(e){}
-  toast(isDark?'🌙 暗黑模式已開啟':'☀️ 已切換回亮色模式','info');
+  chartTheme(); refreshView();
 }
-function goalSave(v){ try{ localStorage.setItem(GOAL_KEY,v); }catch(e){ toast('儲存空間不足，目標設定未存入','warn'); } }
+function refreshView(){ const t=curTab; setMode(appMode); if(appMode==='stock'&&curData) switchTab(t); }
+function goalSave(v){ try{ localStorage.setItem(GOAL_KEY,cleanDeep(String(v))); }catch(e){ toast('儲存空間不足，沒有存入','warn'); } }
 // 合併寫入（保留 cmpA/cmpB/recent 等其他欄位）
 function uiSave(patch){
-  try{ const u=lsGet(UI_KEY,{}); Object.assign(u,{mode:appMode,ticker:document.getElementById('inp').value},patch||{});
-    localStorage.setItem(UI_KEY,JSON.stringify(u)); }catch(e){}
+  try{ const u=lsGet(UI_KEY,{}); Object.assign(u,{mode:appMode},patch||{}); localStorage.setItem(UI_KEY,JSON.stringify(u)); }catch(e){}
 }
-function toggleGoal(force){
-  const w=document.getElementById('goalWrap'); if(!w) return;
-  const show=force===undefined?w.classList.contains('hidden'):force;
-  w.classList.toggle('hidden',!show);
-  document.getElementById('goalBtn').classList.toggle('bg-amber-100',show||!!document.getElementById('goalInp').value.trim()); // 有寫目標就亮起
-  if(show) document.getElementById('goalInp').focus();
+
+// ─── 全站搜尋（代號或中文名；最近查詢 / 我的持股 / 常用）────────
+const SYM={list:null,loading:null}; let searchSel=-1, searchHits=[];
+function symName(t){ const h=PF.holdings.find(x=>x.ticker===t&&x.name); return QNAME[t]||(h&&h.name)||(pfPrices[t]&&pfPrices[t].name)||(DB[t]&&DB[t].co.split(' ')[0])||''; }
+// 全市場代號表：第一次真的需要時才抓一次
+function symLoad(){
+  if(SYM.list) return Promise.resolve(SYM.list);
+  if(!SYM.loading) SYM.loading=fmGet('TaiwanStockInfo','',daysAgo(30),{silent:true}).then(rows=>{
+    const m=new Map(); rows.forEach(r=>{ if(r.type==='emerging'||!/^\d{4,6}[A-Z]?$/.test(r.stock_id||'')) return; m.set(r.stock_id+(r.type==='tpex'?'.TWO':'.TW'),r.stock_name||''); });
+    if(m.size) SYM.list=[...m]; SYM.loading=null; return SYM.list||[]; });
+  return SYM.loading;
 }
-// ─── 快速選股 / 最近查詢 chip ─────────────────────────────
+function searchFind(q){
+  const uq=q.toUpperCase(), seen=new Set(), out=[];
+  const add=(t,n)=>{ if(!t||seen.has(t)) return; if(t.startsWith(uq)||(n&&n.toUpperCase().includes(uq))){ seen.add(t); out.push([t,n]); } };
+  PF.holdings.forEach(h=>add(h.ticker,h.name)); Object.keys(QNAME).forEach(t=>add(t,QNAME[t]));
+  (SYM.list||[]).forEach(([t,n])=>{ if(out.length<40) add(t,n); });
+  return out.sort((a,b)=>(b[0].replace(/\.TWO?$/,'')===uq||b[1]===q)-(a[0].replace(/\.TWO?$/,'')===uq||a[1]===q)).slice(0,8);
+}
+function searchOpen(){
+  const el=document.getElementById('inp'), q=el.value.trim(), pop=document.getElementById('searchPop'); searchSel=-1;
+  const item=([t,n],i)=>`<button class="pop-item" data-i="${i}" onmousedown="event.preventDefault()" onclick="searchGo('${esc(t)}')"><b>${esc(t.replace(/\.TWO?$/,''))}</b><span>${esc(n)}</span><small>${/\.TWO$/.test(t)?'上櫃':/\.TW$/.test(t)?'':'美股'}</small></button>`;
+  if(!q){
+    const rec=(lsGet(UI_KEY,{}).recent||[]).map(pfNorm).filter(Boolean).slice(0,4).map(t=>[t,symName(t)]);
+    const pop0=QUICK.filter(t=>!rec.some(r=>r[0]===t)).slice(0,5).map(t=>[t,QNAME[t]||'']);
+    searchHits=[...rec,...pop0];
+    pop.innerHTML=(rec.length?'<h4>最近查詢</h4>'+rec.map(item).join(''):'')+'<h4>常用</h4>'+pop0.map((x,i)=>item(x,i+rec.length)).join('');
+  } else {
+    searchHits=searchFind(q);
+    pop.innerHTML=searchHits.length?searchHits.map(item).join(''):`<h4>${SYM.list?'找不到，按 Enter 直接查這個代號':'搜尋中'}</h4>`;
+    if(!SYM.list&&searchHits.length<3) symLoad().then(()=>{ if(document.activeElement===el&&el.value.trim()===q) searchOpen(); });
+  }
+  pop.hidden=false; el.setAttribute('aria-expanded','true');
+}
+function searchClose(){ document.getElementById('searchPop').hidden=true; document.getElementById('inp').setAttribute('aria-expanded','false'); }
+function searchKey(e){
+  const items=[...document.querySelectorAll('#searchPop .pop-item')];
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(!items.length) return;
+    searchSel=(searchSel+(e.key==='ArrowDown'?1:-1)+items.length)%items.length; items.forEach((b,i)=>b.classList.toggle('on',i===searchSel)); }
+  else if(e.key==='Escape'){ searchClose(); e.target.blur(); }
+  else if(e.key==='Enter') searchSubmit(e.target.value.trim());
+}
+async function searchSubmit(q){
+  if(searchSel>=0&&searchHits[searchSel]) return searchGo(searchHits[searchSel][0]);
+  if(!q) return;
+  let hit=searchFind(q);
+  const exact=h=>h.find(([t,n])=>t.replace(/\.TWO?$/,'')===q.toUpperCase()||t===q.toUpperCase()||n===q);
+  if(!exact(hit)&&/[^\x00-\x7f]|^\d/.test(q)){ await symLoad(); hit=searchFind(q); }
+  const pick=exact(hit)||(/[^\x00-\x7f]/.test(q)?hit[0]:null), t=pick?pick[0]:pfNorm(q);
+  if(!t){ toast('找不到「'+q+'」，請改用代號查詢','warn'); return; }
+  searchGo(t);
+}
+function searchGo(t){ const el=document.getElementById('inp'); el.value=''; el.blur(); searchClose(); quickRun(t); }
+
 function addRecent(t){
   t=pfNorm(t); if(!t) return;
   const r=(lsGet(UI_KEY,{}).recent||[]).filter(x=>typeof x==='string'&&x!==t);
-  uiSave({recent:[t,...r].slice(0,6)});
-  renderPicks();
+  uiSave({recent:[t,...r].slice(0,6)}); renderPicks();
 }
 function renderPicks(){
-  const chip=t=>`<button onclick="quickRun('${esc(t)}')" class="chip"><span class="font-mono">${esc(t.replace(/\.TW$/,''))}</span>${QNAME[t]?' '+esc(QNAME[t]):''}</button>`;
-  const qp=document.getElementById('qp'); if(qp) qp.innerHTML=QUICK.map(chip).join('');
-  const rp=document.getElementById('recentPicks'); if(!rp) return;
+  const chip=t=>`<button onclick="quickRun('${esc(t)}')" class="chip"><b>${esc(t.replace(/\.TWO?$/,''))}</b>${esc(symName(t))}</button>`;
+  const block=(h,a)=>a.length?`<p class="src" style="margin:0 0 8px">${h}</p><div class="flex gap-2 flex-wrap" style="margin-bottom:22px">${a.map(chip).join('')}</div>`:'';
   const recent=(lsGet(UI_KEY,{}).recent||[]).map(pfNorm).filter(Boolean);
-  rp.innerHTML=recent.length?`<p class="text-xs text-slate-400 mb-2 text-center">最近查詢</p><div class="flex gap-2 flex-wrap justify-center">${recent.map(chip).join('')}</div>`:'';
+  document.getElementById('recentPicks').innerHTML=block('最近查詢',recent);
+  document.getElementById('qp').innerHTML=block('常用',QUICK.filter(t=>!recent.includes(t)));
 }
+// 還原：網址 #模式/代號 優先（重新整理會留在原頁），否則從總覽開始
 function uiRestore(){
-  try{
-    if(localStorage.getItem(DARK_KEY)==='1') document.documentElement.classList.add('dark');
-    const u=lsGet(UI_KEY,{});
-    if(u.ticker) document.getElementById('inp').value=pfNorm(u.ticker);
-    const savedGoal=lsGetStr(GOAL_KEY);
-    const goalEl=document.getElementById('goalInp'); if(goalEl) goalEl.value=savedGoal;
-    toggleGoal(false);
-    setMode(['portfolio','calc','networth','market','compare'].includes(u.mode)?u.mode:'stock');
-  }catch(e){ setMode('stock'); }
+  chartTheme();
+  let h=''; try{ h=decodeURIComponent(location.hash.slice(1)); }catch(e){} // 網址是外來輸入：格式錯誤就當作沒有
+  const [m,t]=h.split('/');
+  if(m==='stock'&&pfNorm(t)) return quickRun(pfNorm(t));
+  if(m==='portfolio'&&t) pfActiveTab=PF_TABS.includes(t)?t:'holdings';
+  setMode(m);
 }
 
 // ─── QUICK RUN ───────────────────────────────────────────
-function quickRun(t){ document.getElementById('inp').value=t; setMode('stock'); run(); }
+function quickRun(t){ t=pfNorm(t); if(!t) return; if(t!==curTicker) curData=null; curTicker=t; setMode('stock'); return run(t); }
 
 // ─── PDF EXPORT ──────────────────────────────────────────
 function exportPDF(){
-  toast('準備列印 / PDF 匯出...','info');
-  setTimeout(()=>window.print(),400);
+  setTimeout(()=>window.print(),100);
 }
 
 // ─── PF LOAD/SAVE ────────────────────────────────────────
@@ -259,59 +277,44 @@ function pfLoad(){
     track:['core','satellite','defense'].includes(h.track)?h.track:'satellite',
     shares:Math.max(0,+h.shares||0),cost:Math.max(0,+h.cost||0)}));
   PF.cash=Math.max(0,+PF.cash||0);
+  quoteLoad();   // 上次的收盤價先顯示，再於背景更新
 }
 function pfSave(){ try{ localStorage.setItem(PF_KEY,JSON.stringify(PF)); }catch(e){} }
 // 代號白名單：只留英數 . - ^（擋掉所有 HTML/JS 特殊字元），長度上限 15
 function pfNorm(t){ t=String(t||'').trim().toUpperCase().replace(/[^A-Z0-9.\-^]/g,'').slice(0,15); if(/^\d{4,6}[A-Z]?$/.test(t)) t+='.TW'; return t; }
 
 // ─── SET MODE ────────────────────────────────────────────
-// 6 個內部模式歸成 4 大分類；同分類的模式在標題列用切換鈕互換
-const NAV_GROUP={stock:'stock',compare:'stock',portfolio:'assets',networth:'assets',market:'market',calc:'calc'};
-const SUB_NAV={stock:[['stock','個股分析'],['compare','雙股比較']],assets:[['portfolio','我的持股'],['networth','淨資產']]};
-const MODE_HEAD={
-  stock:['📈 個股分析','輸入代號，六個面向一次看完'],
-  compare:['⚖️ 雙股比較','並排雷達圖 · 估值與關鍵指標對比'],
-  portfolio:['💼 我的持股','核心-衛星雙軌制 ｜ 資料只存本機'],
-  networth:['💰 淨資產','每月快照 · 趨勢 · 配置健診 ｜ 資料只存本機'],
-  market:['🌍 市場','台股溫度計 · 匯率 · 加密貨幣'],
-  calc:['🧮 試算','複利 · 定期定額 · 72 法則 · 台灣定存'],
-};
-const PANEL_OF={portfolio:'portfolio',calc:'calcPanel',networth:'networthPanel',market:'marketPanel',compare:'comparePanel'};
+// 7 個內部模式歸成 4 組；同組頁面用次導覽切換（資產組把持股分頁攤平成同一層）
+const NAV_GROUP={home:'home',market:'home',stock:'stock',compare:'stock',portfolio:'assets',networth:'assets',calc:'calc'};
+const SUB_NAV={home:[['home','儀表板'],['market','市場細節']],stock:[['stock','個股分析'],['compare','雙股比較']],
+  assets:[['portfolio/holdings','持股'],['portfolio/health','健診'],['portfolio/cash','收支'],['portfolio/decisions','決策紀錄'],['networth','淨資產']]};
+const MODE_TITLE={home:'總覽',market:'市場',stock:'個股分析',compare:'雙股比較',portfolio:'我的持股',networth:'淨資產',calc:'試算'};
+const PANEL_OF={home:'homePanel',portfolio:'portfolio',calc:'calcPanel',networth:'networthPanel',market:'marketPanel',compare:'comparePanel'};
+function navTo(k){ const [m,t]=k.split('/'); if(t) pfActiveTab=t; setMode(m); }
 function setMode(m){
-  if(!MODE_HEAD[m]) m='stock';
+  if(!Object.prototype.hasOwnProperty.call(MODE_TITLE,m)) m='home'; // 只認自己的模式名稱，擋掉 constructor、__proto__
   if(appMode==='market'&&m!=='market'&&mktTimerId){ clearInterval(mktTimerId); mktTimerId=null; }
-  appMode=m;
-  uiSave();
-  const grp=NAV_GROUP[m];
-  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===grp));
-  const sub=document.getElementById('subNav'), subs=SUB_NAV[grp];
-  sub.classList.toggle('hidden',!subs); sub.classList.toggle('flex',!!subs);
-  sub.innerHTML=subs?subs.map(([k,l])=>`<button onclick="setMode('${k}')" class="sub-btn${k===m?' active':''}">${l}</button>`).join(''):'';
-  Object.values(PANEL_OF).forEach(id=>document.getElementById(id).classList.add('hidden'));
-  document.getElementById('stockBar').classList.toggle('hidden', m!=='stock');
-  const showRes=m==='stock'&&!!curData;
-  document.getElementById('welcome').classList.toggle('hidden', m!=='stock'||showRes);
-  document.getElementById('results').classList.toggle('hidden', !showRes);
-  document.getElementById('results').classList.toggle('flex', showRes);
-  if(showRes) renderResultsHead();
-  else { document.getElementById('hTitle').textContent=MODE_HEAD[m][0]; document.getElementById('hSub').textContent=MODE_HEAD[m][1]; }
-  if(PANEL_OF[m]) document.getElementById(PANEL_OF[m]).classList.remove('hidden');
-  if(m==='portfolio') renderPortfolio();
-  else if(m==='calc') renderCalc();
-  else if(m==='networth') renderNetworth();
-  else if(m==='market') renderMarket();
-  else if(m==='compare') renderComparePanel();
-  toggleSidebar(false);
+  if(appMode!==m) window.scrollTo(0,0);
+  appMode=m; uiSave();
+  const grp=NAV_GROUP[m], key=m==='portfolio'?'portfolio/'+pfActiveTab:m, subs=SUB_NAV[grp];
+  document.querySelectorAll('[data-nav]').forEach(b=>{ const on=b.dataset.nav===grp; b.classList.toggle('active',on); on?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'); });
+  const sub=document.getElementById('subNav'); sub.classList.toggle('hidden',!subs);
+  sub.innerHTML=subs?subs.map(([k,l])=>`<button onclick="navTo('${k}')" class="sub-btn${k===key?' active':''}">${l}</button>`).join(''):'';
+  const res=m==='stock'&&!!curData;
+  Object.entries(PANEL_OF).forEach(([k,id])=>document.getElementById(id).classList.toggle('hidden',k!==m));
+  document.getElementById('welcome').classList.toggle('hidden',m!=='stock'||res);
+  document.getElementById('results').classList.toggle('hidden',!res);
+  const title=res?`${curData.co||curTicker} ${curTicker}`:MODE_TITLE[m];
+  document.getElementById('hTitle').textContent=title; document.title=title+'｜個人財務 OS';
+  try{ history.replaceState(null,'','#'+(m==='portfolio'?key:m==='stock'&&curTicker&&curData?'stock/'+curTicker:m)); }catch(e){}
+  if(res) renderHero();
+  LIVE.next=0;   // 換頁後馬上更新這一頁需要的標的
+  ({home:renderHome,portfolio:renderPortfolio,calc:renderCalc,networth:renderNetworth,market:renderMarket,compare:renderComparePanel}[m]||(()=>{}))();
 }
 
 // ─── TAB SWITCH ──────────────────────────────────────────
 function switchTab(i){
   curTab=i;
-  document.querySelectorAll('.tab-btn').forEach((b,j)=>{
-    b.classList.toggle('border-blue-600',j===i);
-    b.classList.toggle('text-blue-700',j===i);
-    b.classList.toggle('border-transparent',j!==i);
-    b.classList.toggle('text-slate-400',j!==i);
-  });
+  document.querySelectorAll('.tab-btn').forEach((b,j)=>{ b.classList.toggle('on',j===i); b.setAttribute('aria-selected',String(j===i)); });
   renderTabContent(curData,i);
 }
