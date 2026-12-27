@@ -90,6 +90,7 @@ function fwDiversification(c){
   const sectorW={};
   Object.entries(c.byInd).forEach(([k,v])=>{ sectorW[k]=v/g*100; });
   Object.entries(sectorW).forEach(([k,w])=>{
+    if(k==='未分類'){ if(w>0) flags.push(`有 ${w.toFixed(1)}% 的持股還沒抓到產業，集中度可能更高`); return; }   // 不知道產業，不能當成同一個產業
     if(k!=='ETF'&&w>THRESHOLDS.SINGLE_SECTOR_MAX) flags.push(`產業超標：${k} ${w.toFixed(1)}% > ${THRESHOLDS.SINGLE_SECTOR_MAX}%`);
   });
   // 單一因子暴露：半導體/電子零組件/其他電子 視為同一「科技因子」

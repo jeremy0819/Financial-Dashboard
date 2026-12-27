@@ -52,7 +52,7 @@ async function hmLoad(){
     await newsLoad(list.slice(0,6));
   }finally{ HM.loading=false; late(); }
 }
-function hmGaps(list){ const m=mktTempData||{}, M=factsAll()._macro||{}; return !m.taiex||m.instNet==null||m.pePctile==null||m.marginChg20==null||!M.fx||!M.bond||!M.spx||!M.sox||list.some(t=>(pfPrices[t]||{}).price==null); }
+function hmGaps(list){ const m=mktTempData||{}, M=factsAll()._macro||{}; return !m.taiex||m.instNet==null||m.pePctile==null||m.marginChg20==null||!M.fx||!M.bond||!M.spx||!M.sox||list.some(t=>(pfPrices[t]||{}).price==null)||heldList().some(t=>isTWt(t)&&!(pfPrices[t]||{}).industry); }
 function hmPaint(){
   if(!document.getElementById('hmGrid')) return; const c=hmCompute(), A=allocPlan(c), rows=hmRows(c);
   hmPut('hmRibbon',hmRibbon()); hmPut('hmTotal',hmTotal(c)); hmPut('hmLive',liveBadge());
@@ -75,7 +75,7 @@ function hmRibbon(){
 function hmTotal(c){
   if(c.planning||!(c.gross>0)) return `<h2 class="dash-h">今天的市場與你的觀察名單</h2><p class="c-flat"><button class="link" onclick="setMode('portfolio')">填入持股</button>後，這裡會顯示總資產、今日損益，並針對你的部位給建議。</p>`;
   const miss=pfMissing(c).length, has=c.rows.some(r=>r.dayPL!=null);
-  return `<div class="total"><span>總資產，新台幣</span><b>${Math.round(c.gross).toLocaleString()}</b>${has?`<em class="${upCls(c.dayPL)}">今日 ${sgn(c.dayPL,0)}　${sgn(c.dayPct,2,'%')}</em>`:''}${c.plPct!=null?`<em class="${upCls(c.pl)}">總損益 ${sgn(c.pl,0)}　${sgn(c.plPct,1,'%')}</em>`:''}</div>${miss&&!HM.loading?`<p class="src c-warn">有 ${miss} 檔沒抓到報價，沒有算進來。<button class="link" onclick="hmLoad();hmPaint()">再試一次</button></p>`:''}`;
+  return `<div class="total"><span>總資產，新台幣</span><b>${Math.round(c.gross).toLocaleString()}</b>${has?`<em class="${upCls(c.dayPL)}">${dayLabel(c).trim()} ${sgn(c.dayPL,0)}　${sgn(c.dayPct,2,'%')}</em>`:''}${c.plPct!=null?`<em class="${upCls(c.pl)}">總損益 ${sgn(c.pl,0)}　${sgn(c.plPct,1,'%')}</em>`:''}</div>${miss&&!HM.loading?`<p class="src c-warn">有 ${miss} 檔沒抓到報價，沒有算進來。<button class="link" onclick="hmLoad();hmPaint()">再試一次</button></p>`:''}`;
 }
 function hmExperts(c){
   const E=marketExperts(mktTempData,c), V=marketVerdict(E), n=k=>E.filter(e=>e.st===k).length;
@@ -104,7 +104,7 @@ function hmChart(){
 function hmAdvice(c,A,rows){
   const out=[], add=(tone,b,s,go)=>out.push({tone,b,s,go}), sr=t=>`quickRun("${esc(t)}")`, T=mktTempData&&calcMktTemp(mktTempData), own=!c.planning;
   getAlerts().filter(alertHit).forEach(a=>add('bad',`${symName(a.ticker)||a.ticker} ${a.type==='above'?'漲到':'跌到'}你設的 ${a.targetPrice.toLocaleString()}`,`現價 ${pfPrices[a.ticker].price.toLocaleString()}`,sr(a.ticker)));
-  A.sells.forEach(s=>add(s.bad?'bad':'warn',`${s.name} ${sellText(s)}${s.sh?`，約 ${nt(s.amt)}`:''}`,s.why,sr(s.t)));
+  A.sells.forEach(s=>add(s.bad?'bad':'warn',`${s.name} ${sellText(s)}${sellMore(s)}`,s.why,sr(s.t)));
   if(A.short) add('warn',`新資金先補現金 ${nt(A.short)}`,'補到目標之前不加碼','navTo("portfolio/holdings")');
   const pick=rows.filter(r=>!r.held&&r.V.act==='BUY'), top=pick.sort((a,b)=>b.V.score-a.V.score)[0];
   A.buys.forEach(b=>add('good',b.amt?`${ALLOC_NAME[b.k]}可以買進 ${nt(b.amt)}`:'衛星倉先不補',(b.amt>A.g*.1?`分三批，每批 ${nt(b.amt/3)}。`:'')+(b.k==='satellite'&&b.amt&&top?`觀察名單裡會診偏多的是 ${top.name}，單檔不超過 5%`:b.why),b.k==='satellite'&&b.amt&&top?sr(top.t):'navTo("portfolio/holdings")'));
@@ -127,8 +127,8 @@ function hmAlloc(c,A){
   if(!c.planning) return head+allocBars(A)+allocAfter(A)+hmIndustry(c);
   return `${head}<label class="row-in"><span>可投入的金額</span><input class="fld" type="number" min="0" step="10000" value="${c.gross||''}" placeholder="例如 500000" onchange="hmPlan(this.value)"></label>${allocBars(A,true)}`;
 }
-function hmIndustry(c){ if(pfMissing(c).length) return ''; const L=Object.entries(c.byInd).filter(([k])=>k!=='未分類').sort((a,b)=>b[1]-a[1]).slice(0,4); if(L.length<2) return '';
-  return `<h3 class="h mt-4 mb-1">產業分布 <span class="src">占總資產，單一產業上限 35%</span></h3>${L.map(([k,v])=>{ const p=v/c.gross*100, over=k!=='ETF'&&p>=35; return `<div class="al in"><span>${esc(k)}</span><div class="al-b"><i style="width:${Math.min(100,p)}%;background:var(--mass-line)"></i>${k==='ETF'?'':'<u style="left:35%"></u>'}</div><b>${p.toFixed(0)}%</b><small class="${over?'c-bad':''}">${over?'超過上限':k==='ETF'?'本身已分散':''}</small></div>`; }).join('')}`; }
+function hmIndustry(c){ if(pfMissing(c).length) return ''; const L=Object.entries(c.byInd).filter(([k])=>k!=='未分類').sort((a,b)=>b[1]-a[1]).slice(0,4); const unk=(c.byInd['未分類']||0)/c.gross*100; if(L.length<2&&!unk) return '';
+  return `<h3 class="h mt-4 mb-1">產業分布 <span class="src">占總資產，單一產業上限 35%</span></h3>${L.map(([k,v])=>{ const p=v/c.gross*100, over=k!=='ETF'&&p>=35; return `<div class="al in"><span>${esc(k)}</span><div class="al-b"><i style="width:${Math.min(100,p)}%;background:var(--mass-line)"></i>${k==='ETF'?'':'<u style="left:35%"></u>'}</div><b>${p.toFixed(0)}%</b><small class="${over?'c-bad':''}">${over?'超過上限':k==='ETF'?'本身已分散':''}</small></div>`; }).join('')}${unk?`<p class="al-k">另有 ${unk.toFixed(0)}% 還沒抓到產業資料，沒有列入。</p>`:''}`; }
 function hmPlan(v){ uiSave({plan:Math.min(1e12,Math.max(0,Math.round(+v)||0))}); const a=document.activeElement; if(a&&a.blur) a.blur(); hmPaint(); }
 
 // ─── 持股與觀察名單 ───────────────────────────────────────
