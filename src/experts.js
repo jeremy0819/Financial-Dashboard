@@ -6,7 +6,7 @@
 // 依賴：core.js、live.js、analysis.js、portfolio.js、frameworks.js（THRESHOLDS）
 // ─────────────────────────────────────────────────────────
 const ST={'1':['偏多','good'],'0':['中性','warn'],'-1':['偏空','bad']};
-const isETF=t=>/^00\d/.test(t||''), isBroadETF=t=>/^00\d{2,4}(\.TWO?)?$/.test(t||'');
+const isETF=t=>/^00\d/.test(t||'')||isUSFund(t), isBroadETF=t=>/^00\d{2,4}(\.TWO?)?$/.test(t||'')||US_BROAD.has(t);
 const px=v=>v==null?'—':v>=1000?Math.round(v).toLocaleString():v>=100?v.toFixed(1):v.toFixed(2);
 const nt=v=>'NT$'+Math.round(v).toLocaleString();
 const lots=v=>Math.abs(v).toLocaleString()+' 張';
@@ -63,7 +63,7 @@ function stockExperts(r,t,V){
   // 風控
   { const vol=volOf(c), hi=c.length>=40?Math.max(...c.slice(-60)):null, dd=hi?(r.price/hi-1)*100:null, h=pfRow(t), a=[]; let bad=(vol>55)||(dd!=null&&dd<-25);
     if(vol!=null) a.push(`近 20 日年化波動 ${vol.toFixed(0)}%${vol>55?'，屬於高波動':''}`); if(dd!=null) a.push(dd>-1?'在近 60 日高點附近':`比近 60 日高點低 ${Math.abs(dd).toFixed(0)}%`);
-    if(h){ const cap=posCap(h); if(h.pct!=null) a.push(`你的部位占 ${h.pct.toFixed(1)}%${cap&&h.pct>cap?`，超過 ${cap}% 上限`:''}`); if(cap&&h.pct>cap||(h.track==='satellite'&&stopLossLight(r.maDist).signal==='red')) bad=true; }
+    if(h){ const cap=posCap(h); if(h.pct!=null) a.push(`你的部位占 ${h.pct.toFixed(1)}%${cap&&h.pct>cap?`，超過 ${cap}% 上限`:''}`); if(cap&&h.pct>cap||(brokeState(h,r.maDist).st)) bad=true; }
     add('risk','風控經理',null,a.join('；')||'價格資料不足，無法估風險。','',{label:a.length?(bad?'示警':'可控'):'沒有資料',tone:a.length?(bad?'bad':'good'):'na'}); }
   // 消息
   { const n=NEWS.get(t); add('news','消息面研究員',null,!isTWt(t)?'美股沒有免費的個股新聞來源。':!n?'讀取新聞中。':n.length?`近三天 ${n.length} 則相關新聞，最新：${n[0].title}`:'近三天沒有相關新聞。','',{label:n&&n.length?`${n.length} 則`:'無新聞',tone:'na',link:n&&n[0]&&n[0].link}); }
@@ -77,39 +77,43 @@ const voteText=V=>{ const n=k=>V.votes.filter(x=>x.st===k).length; return `${n(1
 // 缺任何一檔的報價，總資產就是錯的，占比與買賣數量跟著錯：這時一律不算
 const pfMissing=c=>c.rows.filter(r=>r.t&&r.shares>0&&r.value==null);
 const missText=m=>`${m.slice(0,3).map(r=>r.name||r.t).join('、')}${m.length>3?` 等 ${m.length} 檔`:''}還沒有報價`;
-// 衛星倉跌破月線的處理進度：half 先減一半 → wait 觀察三個交易日 → rest 沒站回就賣掉其餘
+// 衛星倉的停損進度：loss 虧損達成本的 10%，全部賣出；跌破月線是 half 先減一半 → wait 觀察三個交易日 → rest 沒站回就賣掉其餘
 // h.cut 是破線後第一次減碼的日期（pfMarkCut 寫入，站回月線或買回就清掉）；沒有這個進度，照建議賣完一半後會一直被叫再賣一半
 function brokeState(h,maDist){
+  if(h&&h.track==='satellite'&&h.plPct!=null&&h.plPct<=THRESHOLDS.SAT_LOSS_ALERT+1e-9) return {st:'loss'};
   if(!h||h.track!=='satellite'||stopLossLight(maDist===undefined?h.maDist:maDist).signal!=='red') return {st:''}; if(!h.cut) return {st:'half'};
   const q=pfPrices[h.t||h.ticker]||{}, d=q.dates||[], n=d.filter(x=>x>h.cut).length+(q.date>d[d.length-1]&&q.date>h.cut?1:0); return n>=3?{st:'rest'}:{st:'wait',left:3-n};
 }
 function pfRow(t){ const c=pfCompute(), a=c.rows.filter(r=>r.t===t&&r.value!=null); if(!a.length||!c.gross) return null; const value=a.reduce((s,r)=>s+r.value,0), shares=a.reduce((s,r)=>s+r.shares,0); return {...a[0],value,shares,pct:pfMissing(c).length?null:value/c.gross*100,gross:c.gross}; }
+// 停損參考價：月線下方 3%；衛星倉另外看成本的 −10%，兩個取先碰到的
+const stopRef=(h,m20)=>{ const a=m20?m20*.97:null, b=h&&h.track==='satellite'&&h.cost>0?h.cost*(1+THRESHOLDS.SAT_LOSS_ALERT/100):null; return b&&!(a>b)?{p:b,why:`也就是成本的 −${Math.abs(THRESHOLDS.SAT_LOSS_ALERT)}%`}:a?{p:a,why:'也就是月線下方 3%'}:null; };
 function stockPlan(r,t,V){
-  const c=(r.tech&&r.tech.full)||[], m20=avgN(c,20), m60=avgN(c,60), l60=c.length>=40?c.slice(-60):null, hi=l60?Math.max(...l60):null, lo=l60?Math.min(...l60):null, h=pfRow(t), b=calcPeBand(r), steps=[], stop=m20?m20*.97:null, fx=r.isTW?1:pfFx; let head, broke='', left=0, hold=false;
+  const c=(r.tech&&r.tech.full)||[], m20=avgN(c,20), m60=avgN(c,60), l60=c.length>=40?c.slice(-60):null, hi=l60?Math.max(...l60):null, lo=l60?Math.min(...l60):null, h=pfRow(t), b=calcPeBand(r), steps=[], stop=m20?m20*.97:null, fx=r.isTW?1:pfFx, ref=isBroadETF(t)?null:stopRef(h,m20), wait=V.act==='BUY'&&(!h||h.track==='satellite')?satHold():''; let head, broke='', left=0, hold=false;
   if(h){
     const qty=n=>h.pct==null?'':` ${n.toLocaleString()} 股`;   // 報價不齊時 pct 是空的，一律不給買賣數量
     const cap=posCap(h), over=cap&&h.pct>cap?Math.ceil((h.pct-cap)/100*h.gross/(h.value/h.shares)):0, half=Math.ceil(h.shares/2), first=Math.min(h.shares,Math.max(half,over)); ({st:broke,left=0}=brokeState(h,r.maDist));   // 第一次賣的股數要和 allocPlan 一致
-    head=broke==='half'?'衛星倉已破月線，先減一半':broke==='rest'?'減碼後沒站回月線，賣掉其餘':over?'部位太大，先減到上限':broke==='wait'?'已減碼，先觀察':V.act==='BUY'?'續抱，條件允許再加':V.act==='AVOID'?'不加碼，盯緊停損':isETF(t)?'照配置比例持有':'續抱，先不加碼';
-    if(over&&broke!=='half'&&broke!=='rest') steps.push(`占 ${h.pct.toFixed(1)}%，賣約 ${over.toLocaleString()} 股（${nt(over*h.value/h.shares)}）回到 ${cap}%${over*h.value/h.shares>h.gross*.1?`，分三批，每批 ${Math.ceil(over/3).toLocaleString()} 股`:''}`);
+    head=broke==='loss'?`虧損超過 ${Math.abs(THRESHOLDS.SAT_LOSS_ALERT)}%，停損賣出`:broke==='half'?'衛星倉已破月線，先減一半':broke==='rest'?'減碼後沒站回月線，賣掉其餘':over?'部位太大，先減到上限':broke==='wait'?'已減碼，先觀察':V.act==='BUY'?wait?'續抱，先不加碼':'續抱，條件允許再加':V.act==='AVOID'?'不加碼，盯緊停損':isETF(t)?'照配置比例持有':'續抱，先不加碼';
+    if(broke==='loss') steps.push(`賣出全部${qty(h.shares)}；虧損 ${Math.abs(h.plPct).toFixed(1)}%，衛星倉的停損線是成本的 −${Math.abs(THRESHOLDS.SAT_LOSS_ALERT)}%`);
+    if(over&&!['loss','half','rest'].includes(broke)) steps.push(`占 ${h.pct.toFixed(1)}%，賣約 ${over.toLocaleString()} 股（${nt(over*h.value/h.shares)}）回到 ${cap}%${over*h.value/h.shares>h.gross*.1?batch3(over):''}`);
     if(broke==='wait') steps.push(`再 ${left} 個交易日沒站回月線 ${px(m20)}，就賣其餘${qty(h.shares)}`); if(broke==='rest') steps.push(`賣掉其餘${qty(h.shares)}；減碼後已過三個交易日，仍低於月線 ${px(m20)}`);
     if(broke==='half') steps.push(`分兩次出場，第一次賣${qty(first)||'一半'}${over>half?`，同時降到 ${cap}% 上限`:''}；三天內沒站回月線 ${px(m20)} 再賣其餘`);
-    if(!broke&&!over){ if(V.act==='BUY'&&m20) steps.push(`拉回月線 ${px(m20)} 附近不破再加，${cap?`加到占比 ${cap}% 為止`:'依配置比例分批'}`); else{ hold=true; steps.push('維持現在的股數，等左邊任一位分析師改變看法再動'); } }
+    if(!broke&&!over){ if(wait){ hold=true; steps.push(`${wait}，現在的股數先不動`); } else if(V.act==='BUY'&&m20) steps.push(`拉回月線 ${px(m20)} 附近不破再加，${cap?`加到占比 ${cap}% 為止`:'依配置比例分批'}`); else{ hold=true; steps.push('維持現在的股數，等左邊任一位分析師改變看法再動'); } }
   }else{
     const cap=THRESHOLDS.SAT_POSITION_MAX, c0=pfCompute(), g=pfMissing(c0).length?0:c0.gross, max=g&&fx?Math.floor(g*cap/100/(r.price*fx)):0;
-    head=V.act==='BUY'?'可以分批買進，不用一次買滿':V.act==='AVOID'?'先不要買，等條件改善':V.act==='HOLD'?(watchGet().includes(t)?'繼續觀察，等訊號':'放進觀察名單，等訊號'):isETF(t)?'當核心配置，定期定額優先':'資料不夠，不給買賣建議';
-    if(V.act==='BUY'){ steps.push(`分三批：現在一批${m20?`，拉回月線 ${px(m20)} 不破一批`:''}${hi?`，突破 60 日高點 ${px(hi)} 一批`:''}`); }
+    head=V.act==='BUY'?wait?'會診偏多，等大盤條件改善再買':'可以分批買進，不用一次買滿':V.act==='AVOID'?'先不要買，等條件改善':V.act==='HOLD'?(watchGet().includes(t)?'繼續觀察，等訊號':'放進觀察名單，等訊號'):isETF(t)?`當${TRACKS[trackFor(t)].label.slice(0,2)}配置，定期定額優先`:'資料不夠，不給買賣建議';
+    if(V.act==='BUY'){ if(wait) steps.push(`${wait}，衛星倉先不補`); steps.push(`${wait?'條件改善後':''}分三批：${wait?'第一批':'現在一批'}${m20?`，拉回月線 ${px(m20)} 不破一批`:''}${hi?`，突破 60 日高點 ${px(hi)} 一批`:''}`); }
     else if(V.act){ if(m20&&r.price<m20) steps.push(`等收盤站回月線 ${px(m20)}`); if(V.votes[2].st===-1) steps.push('等外資與投信停止賣超'); if(V.votes[1].st===-1&&b) steps.push(`等價格回到本益比中位數，約 ${px(b.mid.price)} 元`); if(V.votes[0].st===-1) steps.push('等月營收年增轉正'); }
-    else if(isETF(t)) steps.push('ETF 不做個股評分，重點是占總資產多少，看總覽的資產配置');
+    else if(isETF(t)) steps.push('ETF 不做個股評分，重點是所屬那一層占多少，看總覽的資產配置');
     if(V.act&&max) steps.push(`以衛星倉計，單檔最多 ${cap}%，約 ${max.toLocaleString()} 股（${nt(max*r.price*fx)}）`);
   }
   const under=stop&&r.price<stop;
-  if(stop&&V.act&&!broke) steps.push(h&&under?`現價已低於月線 ${Math.abs((r.price/m20-1)*100).toFixed(1)}%，站回 ${px(m20)} 之前不加碼`:`${h?'停損參考：收盤低於':'買進後的停損：收盤低於'} ${px(stop)}，也就是月線下方 3%`);
+  if(ref&&V.act&&!broke) steps.push(h&&under?`現價已低於月線 ${Math.abs((r.price/m20-1)*100).toFixed(1)}%，站回 ${px(m20)} 之前不加碼`:`${h?'停損參考：收盤低於':'買進後的停損：收盤低於'} ${px(ref.p)}，${ref.why}`);
   const levels=[['60 日高點',hi],['季線',m60],['月線',m20],['60 日低點',lo],['本益比中位數',b&&b.mid.price]].filter(x=>x[1]>0&&Math.abs(x[1]/r.price-1)>.002).sort((a,b)=>b[1]-a[1]).map(([l,p])=>({l,p,d:(p/r.price-1)*100}));
   return {head,steps:steps.slice(0,4),levels,hold,first:steps.slice(0,h&&broke==='wait'&&steps.length>1&&steps[0].startsWith('占 ')?2:1).join('；')};   // 超過上限又在觀察期：清單要兩件事都講
 }
 function nextStep(t,V,r){ // 清單裡的一句話與補充
-  if(!r) return ['等報價','']; const h=pfRow(t), p=stockPlan(r,t,V), m=avgN(r.tech.full,20), s=p.first||''; if(h) return [p.head,p.hold?(isETF(t)?'看占總資產多少，不做個股評分':m?r.price<m*.97?`已低於月線 ${Math.abs((r.price/m-1)*100).toFixed(1)}%，站回 ${px(m)} 前不加碼`:`跌破 ${px(m*.97)} 再處理`:''):s];
-  return V.act==='BUY'?['可以分批買進',s]:V.act==='AVOID'?['先不要買',s]:V.act==='HOLD'?(m&&r.price<m?[`等站回月線 ${px(m)}`,`還差 ${((m/r.price-1)*100).toFixed(1)}%`]:['繼續觀察',V.why]):isETF(t)?['當核心配置','看占總資產多少，不做個股評分']:['資料不足',isTWt(t)?V.why:'美股只有股價，看技術面就好'];
+  if(!r) return ['等報價','']; const h=pfRow(t), p=stockPlan(r,t,V), m=avgN(r.tech.full,20), s=p.first||'', wait=V.act==='BUY'&&(!h||h.track==='satellite')?satHold():''; if(h) return [p.head,p.hold?(isETF(t)?'看整層的占比，不做個股評分':wait?`${wait}，先不加碼`:m?r.price<m*.97?`已低於月線 ${Math.abs((r.price/m-1)*100).toFixed(1)}%，站回 ${px(m)} 前不加碼`:`跌破 ${px(stopRef(h,m).p)} 再處理`:''):s];
+  return V.act==='BUY'?[wait?'偏多，但先不買':'可以分批買進',s]:V.act==='AVOID'?['先不要買',s]:V.act==='HOLD'?(m&&r.price<m?[`等站回月線 ${px(m)}`,`還差 ${((m/r.price-1)*100).toFixed(1)}%`]:['繼續觀察',V.why]):isETF(t)?[`當${TRACKS[trackFor(t)].label.slice(0,2)}配置`,'看整層的占比，不做個股評分']:['資料不足',isTWt(t)?V.why:'美股只有股價，看技術面就好'];
 }
 function levelAlert(t,p){ const cur=(pfPrices[t]||{}).price??(curData&&curTicker===t&&curData.real?curData.real.price:null), a=getAlerts(), price=+(+p).toFixed(p>=1000?0:p>=100?1:2); if(cur==null) return;
   if(a.some(x=>x.ticker===t&&Math.abs(x.targetPrice/price-1)<.001)) return toast('這個價位已經設過警報'); a.push({id:Date.now(),ticker:t,type:price>=cur?'above':'below',targetPrice:price,enabled:true,lastFired:null}); saveAlerts(a); toast(`${symName(t)||t} ${price>=cur?'漲到':'跌到'} ${price.toLocaleString()} 會提醒你`); }
@@ -148,10 +152,10 @@ async function aiCouncil(){
 // ─── 大盤專家 ─────────────────────────────────────────────
 // 總經與海外：匯率、美債、美股、台積電 ADR。FinMind 日資料，存本機兩小時
 async function fetchMacro(){
-  const F=factsAll(), hit=F._macro; if(hit&&Date.now()-hit.at<2*3600*1000) return hit; const o={silent:true}, g=(ds,id)=>fmGet(ds,id,daysAgo(130),o);
-  const [fx,bond,spx,sox,tsm]=await Promise.all([g('TaiwanExchangeRate','USD'),g('GovernmentBondsYield','United States 10-Year'),g('USStockPrice','^GSPC'),g('USStockPrice','^SOX'),g('USStockPrice','TSM')]);
-  const by=(a,f)=>a.slice().sort((x,y)=>x.date<y.date?-1:1).map(f).filter(v=>v>0), S=(k,a)=>a.length?{[k]:a.slice(-65)}:{}, got=[fx,bond,spx,sox,tsm].filter(a=>a.length).length; if(!got) return hit||null;
-  F._macro={...(hit||{}),...S('fx',by(fx,x=>(+x.spot_buy+ +x.spot_sell)/2)),...S('bond',by(bond,x=>+x.value)),...S('spx',by(spx,x=>+x.Close)),...S('sox',by(sox,x=>+x.Close)),...S('tsm',by(tsm,x=>+x.Close)),usDate:spx.length?spx[spx.length-1].date:(hit||{}).usDate,at:Date.now()-(got<5?2*3600*1000-60000:0)};
+  const F=factsAll(), hit=F._macro; if(hit&&hit.fed&&Date.now()-hit.at<2*3600*1000) return hit; const o={silent:true}, g=(ds,id)=>fmGet(ds,id,daysAgo(130),o);
+  const [fx,bond,spx,sox,tsm,fed]=await Promise.all([g('TaiwanExchangeRate','USD'),g('GovernmentBondsYield','United States 10-Year'),g('USStockPrice','^GSPC'),g('USStockPrice','^SOX'),g('USStockPrice','TSM'),fmGet('InterestRate','FED',daysAgo(400),o)]);
+  const by=(a,f)=>a.slice().sort((x,y)=>x.date<y.date?-1:1).map(f).filter(v=>v>0), S=(k,a)=>a.length?{[k]:a.slice(-65)}:{}, got=[fx,bond,spx,sox,tsm,fed].filter(a=>a.length).length; if(!got) return hit||null;
+  F._macro={...(hit||{}),...S('fx',by(fx,x=>(+x.spot_buy+ +x.spot_sell)/2)),...S('bond',by(bond,x=>+x.value)),...S('spx',by(spx,x=>+x.Close)),...S('sox',by(sox,x=>+x.Close)),...S('tsm',by(tsm,x=>+x.Close)),fed:fed.length?fed.slice().sort((x,y)=>x.date<y.date?-1:1).filter(x=>+x.interest_rate>=0).slice(-3).map(x=>[String(x.date),+x.interest_rate]):(hit||{}).fed||[],usDate:spx.length?spx[spx.length-1].date:(hit||{}).usDate,at:Date.now()-(got<6?2*3600*1000-60000:0)};
   factsSave(); return F._macro;
 }
 function marketExperts(m,c){
@@ -180,40 +184,53 @@ function marketVerdict(E){
 }
 
 // ─── 資產配置 ─────────────────────────────────────────────
-// 目標是占總資產的比例；三種風險程度都符合「股票裡核心 70–80%、現金 15% 以上」
-const ALLOC={safe:['保守',{core:50,satellite:15,defense:35}],mid:['穩健',{core:60,satellite:20,defense:20}],bold:['積極',{core:60,satellite:25,defense:15}]};
-const ALLOC_NAME={core:'核心倉',satellite:'衛星倉',defense:'現金'};
-const riskKey=()=>{ const k=lsGet(UI_KEY,{}).risk; return Object.keys(ALLOC).includes(k)?k:'mid'; };
+// 四層目標在 plan.js（ALLOC / tarGet），分母是投資金額；現金另外算，先扣預備金
+// 買進順序：預備金 → 防禦倉 → 空頭時依階梯分檔 → 核心 → 海外 → 衛星（大盤在月線下或過熱就不補）
+const batch3=n=>{ const a=Math.round(n/3), r=n-2*a; return n<3?'':a===r?`，分三批，每批 ${a.toLocaleString()} 股`:`，分三批，前兩批各 ${a.toLocaleString()} 股，最後 ${r.toLocaleString()} 股`; };
 function allocPlan(c){
-  const w={...ALLOC[riskKey()][1]}, T=mktTempData&&calcMktTemp(mktTempData), g=c.gross, b=c.byTrack; let tilt='';
-  if(T&&T.score>=70){ w.defense+=5; w.satellite=Math.max(w.satellite-5,Math.ceil((100-w.defense)*.2)); w.core=100-w.defense-w.satellite; tilt=`台股溫度 ${T.score} 偏熱，現金目標多 5 個百分點`; } else if(T&&T.score<40&&w.defense>15){ w.defense-=5; w.core+=5; tilt=`台股溫度 ${T.score} 偏冷，核心目標多 5 個百分點`; }
-  const missing=pfMissing(c), rows=['core','satellite','defense'].map(k=>({k,cur:missing.length?null:g?(b[k]||0)/g*100:0,tar:w[k],gap:w[k]/100*g-(b[k]||0)})), sells=[], buys=[], after={...b};
-  c.rows.filter(r=>r.value!=null&&r.shares>0&&r.track!=='defense').forEach(r=>{ const cap=posCap(r), unit=r.value/r.shares, why=[], bk=brokeState(r).st; let sh=0;
-    if(bk==='half'){ sh=Math.ceil(r.shares/2); why.push(`跌破月線 ${Math.abs(r.maDist).toFixed(1)}%，先減一半`); } else if(bk==='rest'){ sh=r.shares; why.push('減碼後三個交易日沒站回月線，賣掉其餘'); }
-    if(!missing.length&&cap&&r.value/g*100>cap){ sh=Math.max(sh,Math.ceil((r.value-cap/100*g)/unit)); why.push(`占 ${(r.value/g*100).toFixed(1)}%，上限 ${cap}%`); }
-    if(sh){ sh=Math.min(sh,r.shares); const amt=sh*unit; sells.push({t:r.t,name:r.name||r.t,sh,amt,why:why.join('；'),bad:bk==='half'||bk==='rest',lot:!bk&&amt>g*.1?Math.ceil(sh/3):0}); after[r.track]-=amt; after.defense+=amt; } });
+  const w=tarGet(), K=cashSplit(c), g=c.gross, b=c.byTrack, lim=THRESHOLDS.SINGLE_SECTOR_MAX, min=g*.01, missing=pfMissing(c), sells=[], buys=[], after={...b}; let semi=c.byInd['半導體業']||0, ladder=null;
+  const rows=LAYERS.map(k=>({k,cur:missing.length?null:g?(b[k]||0)/K.base*100:0,tar:w[k]}));
+  c.rows.filter(r=>r.value!=null&&r.shares>0).forEach(r=>{ const cap=posCap(r), unit=r.value/r.shares, why=[], bk=brokeState(r).st, bad=['loss','half','rest'].includes(bk); let sh=0;
+    if(bk==='loss'){ sh=r.shares; why.push(`虧損 ${Math.abs(r.plPct).toFixed(1)}%，超過衛星倉 ${Math.abs(THRESHOLDS.SAT_LOSS_ALERT)}% 停損線，全部賣出`); }
+    else if(bk==='half'){ sh=Math.ceil(r.shares/2); why.push(`跌破月線 ${Math.abs(r.maDist).toFixed(1)}%，先減一半`); } else if(bk==='rest'){ sh=r.shares; why.push('減碼後三個交易日沒站回月線，賣掉其餘'); }
+    if(!missing.length&&cap&&r.value/g*100>cap&&sh<r.shares){ sh=Math.max(sh,Math.ceil((r.value-cap/100*g)/unit)); why.push(`占 ${(r.value/g*100).toFixed(1)}%，上限 ${cap}%`); }
+    if(sh){ sh=Math.min(sh,r.shares); const amt=sh*unit; sells.push({t:r.t,name:r.name||r.t,sh,amt,why:why.join('；'),bad,lot:!bk&&amt>g*.1?batch3(sh):''}); after[r.track]-=amt; after.cash+=amt; if(r.industry==='半導體業') semi-=amt; } });
   sells.sort((x,y)=>(y.bad-x.bad)||y.amt-x.amt);
-  let spare=after.defense-w.defense/100*g; const min=g*.01;
-  if(g&&spare>min&&!missing.length){ const need=k=>Math.max(0,w[k]/100*g-after[k]), x=Math.min(spare,need('core')); if(x>min){ const cand=c.rows.filter(r=>r.track==='core'&&r.value!=null&&!sells.some(s=>s.t===r.t)&&(isBroadETF(r.t)||(r.value/g*100<posCap(r)-1&&buildView(liteReal(r.t)).act==='BUY'))).sort((p,q)=>isETF(q.t)-isETF(p.t)).slice(0,2).map(r=>r.name||r.t);
-      buys.push({k:'core',amt:x,why:cand.length?`優先補${cand.join('、')}`:'以大盤型 ETF 打底，例如 0050'}); after.core+=x; after.defense-=x; spare-=x; }
-    const y=Math.min(spare,need('satellite')); if(y>min){ if(T&&T.score>=70) buys.push({k:'satellite',amt:0,why:'市場偏熱，衛星倉先不補'}); else { buys.push({k:'satellite',amt:y,why:'只挑會診偏多的標的，單檔不超過 5%'}); after.satellite+=y; after.defense-=y; } } }
-  if(missing.length) sells.forEach(s=>{ s.sh=s.amt=s.lot=0; });   // 停損訊號跟占比無關所以保留，但報價不齊時不給數量
-  return {rows,sells,buys,short:g&&!missing.length&&spare<-min?-spare:0,tilt,after:Object.fromEntries(Object.entries(after).map(([k,v])=>[k,g?v/g*100:0])),g,missing};
+  const N=cashSplit(c,after.cash); let spare=N.spare;
+  if(g&&spare>min&&!missing.length){
+    const need=k=>Math.max(0,w[k]/100*N.base-after[k]), put=(k,x,why)=>{ buys.push({k,amt:x,why}); after[k]+=x; after.cash-=x; spare-=x; };
+    const mine=(k,f)=>c.rows.filter(r=>r.track===k&&r.value!=null&&!sells.some(s=>s.t===r.t)&&f(r)).sort((p,q)=>isETF(q.t)-isETF(p.t)).slice(0,2).map(r=>r.name||r.t), etf=r=>isBroadETF(r.t), pick=(k,f,other)=>{ const a=mine(k,f); return a.length?`優先補${a.join('、')}`:other; };
+    { const x=Math.min(spare,need('defense')); if(x>min) put('defense',x,pick('defense',etf,'以高股息或低波動的大盤型 ETF 為主')); }
+    // 空頭：補完防禦倉，剩下的分檔；到了的檔位才拿出來買
+    const L=ladderGet(), left=L&&L.bear?L.steps.filter(s=>!s.used):[]; let go=spare;
+    if(left.length&&spare>min){ const per=spare/left.length; go=L.steps[2].hit&&!L.steps[2].used?spare:per*left.filter(s=>s.hit).length; ladder={pool:spare,per,left:left.length,go,text:ladderText(L,{per,left:left.length})}; }
+    // 核心：0050 有一半以上是台積電，半導體快到上限就不再補它，改補沒有台積電那麼重的大盤 ETF
+    const want=Math.min(go,need('core')), clean=mine('core',r=>etf(r)&&!tsmcIn(r.t)), room=Math.max(0,lim/100*g-semi)/(planGet().w0050/100||1e-9), full=!clean.length&&room<want;
+    if(want>min){ const x=full?room:want, why=clean.length&&room<want?`優先補${clean.join('、')}`:pick('core',r=>etf(r)||(r.value/g*100<posCap(r)-1&&!(r.industry==='半導體業'&&semi/g*100>=lim)&&buildView(liteReal(r.t)).act==='BUY'),'以大盤型 ETF 打底，例如 0050'), top=`半導體含 0050 裡的台積電占 ${(semi/g*100).toFixed(0)}%，上限 ${lim}%`;
+      if(x>min) put('core',x,why+(full?`；${top}，所以只補到這裡`:'')); else buys.push({k:'core',amt:0,why:`${top}，核心倉先不補 0050`}); go-=x>min?x:0; }
+    { const x=Math.min(go,need('overseas')); if(x>min){ put('overseas',x,pick('overseas',etf,'以全球或美股大盤 ETF 為主，例如 VT、VOO')); go-=x; } }
+    if(need('satellite')>min&&spare>min){ const hold=satHold(), x=Math.min(go,need('satellite')); if(hold) buys.push({k:'satellite',amt:0,why:hold+'，等條件改善再補'}); else if(x>min) put('satellite',x,`只挑會診偏多的標的，單檔不超過 ${THRESHOLDS.SAT_POSITION_MAX}%`); }
+  }
+  if(missing.length) sells.forEach(s=>{ s.sh=s.amt=0; s.lot=''; });   // 停損訊號跟占比無關所以保留，但報價不齊時不給數量
+  const M=cashSplit(c,after.cash), low=N.rs-Math.min(N.rs,after.cash);
+  return {rows,sells,buys,ladder,short:g&&!missing.length&&low>min?low:0,cash:{now:c.cash,rs:Math.min(K.rs,c.cash),want:K.rs,spare:K.spare,set:K.set},after:{...Object.fromEntries(LAYERS.map(k=>[k,g?after[k]/M.base*100:0])),cash:after.cash},g,missing};
 }
-const sellText=s=>s.sh?`賣 ${s.sh.toLocaleString()} 股`:'先處理停損', sellMore=s=>s.sh?`，約 ${nt(s.amt)}${s.lot?`，分三批，每批 ${s.lot.toLocaleString()} 股`:''}`:'';   // 超過總資產一成的調整分批做，買賣同一個標準
-function allocSet(k){ if(Object.keys(ALLOC).includes(k)){ uiSave({risk:k}); appMode==='home'?hmPaint():pfRecompute(); } }
+const sellText=s=>s.sh?`賣 ${s.sh.toLocaleString()} 股`:'先處理停損', sellMore=s=>s.sh?`，約 ${nt(s.amt)}${s.lot||''}`:'';   // 超過總資產一成的調整分批做，買賣同一個標準
+const allocKeys=()=>[...Object.keys(ALLOC),...(planGet().tar?['own']:[])];
+function allocSet(k){ if(allocKeys().includes(k)){ uiSave({risk:k}); appMode==='home'?hmPaint():pfRecompute(); } }
+const riskSeg=()=>`<div class="seg" role="group" aria-label="風險程度">${allocKeys().map(k=>`<button class="${k===riskKey()?'on':''}" aria-pressed="${k===riskKey()}" onclick="allocSet('${k}')">${k==='own'?'自訂':ALLOC[k][0]}</button>`).join('')}</div>`;
 function allocBars(A,plan){
-  return A.rows.map(r=>`<div class="al"><span>${ALLOC_NAME[r.k]}</span><div class="al-b" title="${plan?'':`${r.cur==null?'等報價':`目前 ${r.cur.toFixed(1)}%`}，`}目標 ${r.tar}%"><i style="width:${plan?r.tar:Math.min(100,r.cur||0)}%;background:${TRACKS[r.k].color}"></i>${plan?'':`<u style="left:${r.tar}%"></u>`}</div><b>${plan?r.tar+'%':r.cur==null?'—':r.cur.toFixed(0)+'%'}</b><small>${plan?(A.g?nt(r.tar/100*A.g):''):`目標 ${r.tar}%`}</small></div>`).join('')
-    +(A.tilt||!plan?`<p class="al-k">${plan?'':'<i></i>目標'}${A.tilt?`${plan?'':'　'}${esc(A.tilt)}`:''}</p>`:'');
+  const K=A.cash; return A.rows.map(r=>`<div class="al"><span>${ALLOC_NAME[r.k]}</span><div class="al-b" title="${plan?'':`${r.cur==null?'等報價':`目前 ${r.cur.toFixed(1)}%`}，`}目標 ${r.tar}%"><i style="width:${plan?r.tar:Math.min(100,r.cur||0)}%;background:${ALLOC_COLOR[r.k]}"></i>${plan?'':`<u style="left:${r.tar}%"></u>`}</div><b>${plan?r.tar+'%':r.cur==null?'—':r.cur.toFixed(0)+'%'}</b><small>${plan?(A.g?nt(r.tar/100*A.g):''):`目標 ${r.tar}%`}</small></div>`).join('')
+    +(plan?'':`<p class="al-k"><i></i>目標。占投資金額的比例，也就是股票加可動用現金</p>${A.g&&!A.missing.length?`<p class="mt-2">現金 ${nt(K.now)}：${K.set?'':'還沒填預備金，先保留總資產的 '+RESERVE_DEF+'%，'}預備金 ${nt(K.rs)}，可動用 <b>${nt(K.spare)}</b></p>`:''}`);
 }
 function allocAfter(A){
   if(A.missing.length) return `<p class="c-warn mt-2">${esc(missText(A.missing))}，先不算比例與買賣數量。</p>`;
-  return (A.g&&(A.sells.length||A.buys.some(b=>b.amt))?`<p class="src" style="white-space:normal">照建議調整後：核心 ${A.after.core.toFixed(0)}%、衛星 ${A.after.satellite.toFixed(0)}%、現金 ${A.after.defense.toFixed(0)}%。未計手續費與證交稅。</p>`:'');
+  return (A.g&&(A.sells.length||A.buys.some(b=>b.amt))?`<p class="src" style="white-space:normal">照建議調整後：${LAYERS.map(k=>`${TRACKS[k].label.slice(0,2)} ${A.after[k].toFixed(0)}%`).join('、')}，現金 ${nt(A.after.cash)}。未計手續費與證交稅。</p>`:'');
 }
 function allocHTML(c){ // 持股頁：比例 + 具體買賣步驟
-  const A=allocPlan(c), seg=`<div class="seg" role="group" aria-label="風險程度">${Object.keys(ALLOC).map(k=>`<button class="${k===riskKey()?'on':''}" aria-pressed="${k===riskKey()}" onclick="allocSet('${k}')">${ALLOC[k][0]}</button>`).join('')}</div>`;
-  const li=[...A.sells.map(s=>`<li><b>${esc(s.name)} ${sellText(s)}</b>${sellMore(s)}<small>${esc(s.why)}</small></li>`),...A.buys.map(b=>b.amt?`<li><b>${ALLOC_NAME[b.k]}買進 ${nt(b.amt)}</b>${b.amt>A.g*.1?`，分三批，每批 ${nt(b.amt/3)}`:''}<small>${esc(b.why)}</small></li>`:`<li>${esc(b.why)}</li>`),...(A.short?[`<li><b>新資金先補現金 ${nt(A.short)}</b><small>補到目標之前不加碼</small></li>`]:[])];
-  return `<div class="flex items-center justify-between gap-3 flex-wrap mb-3"><h2 class="h">資產配置 ${srcBadge('framework')}</h2>${seg}</div>${allocBars(A)}${A.g?(li.length?`<ol class="steps">${li.join('')}</ol>`:A.missing.length?'':'<p class="mt-3">已經在目標附近，不需要調整。</p>'):'<p class="mt-3 c-mute">填入股數或現金後開始計算。</p>'}${allocAfter(A)}`;
+  const A=allocPlan(c), L=A.ladder;
+  const li=[...A.sells.map(s=>`<li><b>${esc(s.name)} ${sellText(s)}</b>${sellMore(s)}<small>${esc(s.why)}</small></li>`),...(A.short?[`<li><b>預備金還差 ${nt(A.short)}</b><small>補足之前不買股票</small></li>`]:[]),...A.buys.map(b=>b.amt?`<li><b>${ALLOC_NAME[b.k]}買進 ${nt(b.amt)}</b>${b.amt>A.g*.1?`，分三批，每批 ${nt(b.amt/3)}`:''}<small>${esc(b.why)}</small></li>`:`<li><b>${ALLOC_NAME[b.k]}先不補</b><small>${esc(b.why)}</small></li>`),...(L&&L.pool-L.go>1?[`<li><b>其餘 ${nt(L.pool-L.go)} 先留著，分檔投入</b><small>${esc(L.text)}</small></li>`]:[])];
+  return `<div class="flex items-center justify-between gap-3 flex-wrap mb-3"><h2 class="h">資產配置 ${srcBadge('framework')}</h2>${riskSeg()}</div>${allocBars(A)}${A.g?(li.length?`<ol class="steps">${li.join('')}</ol>`:A.missing.length?'':'<p class="mt-3">已經在目標附近，不需要調整。</p>'):'<p class="mt-3 c-mute">填入股數或現金後開始計算。</p>'}${allocAfter(A)}`;
 }
 
 // ─── 個股新聞 ─────────────────────────────────────────────

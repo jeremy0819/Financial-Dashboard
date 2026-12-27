@@ -10,8 +10,8 @@ const THRESHOLDS={
   ROE_MIN:0.15, ROA_MIN:0.08, FCF_NI_MIN:0.80,          // F6 品質/現金流
   DEBT_MFG_MAX:0.50, DEBT_IC_MAX:0.30,                  // F6 財務結構
   FIN_PB_MAX:1.5, FIN_YIELD_MIN:4.0,                    // F6 金融股估值（yield 用 %）
-  SINGLE_STOCK_MAX:15, SINGLE_SECTOR_MAX:30,            // F2/F3 集中度（%）
-  SINGLE_FACTOR_MAX:60, DEFENSE_MIN:15,                 // F2 因子/防禦層（%）
+  SINGLE_STOCK_MAX:15, SINGLE_SECTOR_MAX:35,            // F2/F3 集中度（%，占總資產）；產業含 0050 裡的台積電，核心倉 55% 全放 0050 時就占 31%，訂 30% 會永遠過不了
+  SINGLE_FACTOR_MAX:60,                                 // F2 因子（%）；防禦倉下限看 tarGet().defense
   SAT_POSITION_MAX:5, SAT_LOSS_ALERT:-10,               // F3 衛星紀律（%）
   RSI_OVERBOUGHT:70, RSI_OVERSOLD:30,                   // F4 技術
   BIAS_OVERHEAT:15,                                     // F7 60日正乖離過熱（%，個股用）
@@ -66,17 +66,13 @@ function fwTechnical(closes){
 function fwRisk(row,gross,tech){
   const reasons=[], flags={stop_loss_triggered:false,position_oversized:false,discipline_violation:false};
   const posPct=(row.value!=null&&gross)?row.value/gross*100:null;
-  if(row.track==='satellite'&&tech&&tech.ma20&&tech.price<tech.ma20){
-    flags.stop_loss_triggered=true;
-    reasons.push(`跌破月線停損線（現價 ${tech.price.toFixed(1)} < MA20 ${tech.ma20.toFixed(1)}），分批出場`);
-  }
+  // 停損跟資產配置用同一個判斷（brokeState），兩頁才不會講不一樣的話
+  const st=row.shares>0?brokeState(row).st:'';
+  if(st==='loss'){ flags.discipline_violation=true; reasons.push(`虧損 ${Math.abs(row.plPct).toFixed(1)}%，超過衛星倉 ${Math.abs(THRESHOLDS.SAT_LOSS_ALERT)}% 停損線，全部賣出`); }
+  else if(st){ flags.stop_loss_triggered=true; reasons.push(`比月線低 ${Math.abs(row.maDist).toFixed(1)}%，${{half:'先減一半',wait:'已減碼，觀察中',rest:'沒站回月線，賣掉其餘'}[st]}`); }
   if(posPct!=null){
     if(row.track==='satellite'&&posPct>THRESHOLDS.SAT_POSITION_MAX){ flags.position_oversized=true; reasons.push(`衛星單檔 ${posPct.toFixed(1)}% > 上限 ${THRESHOLDS.SAT_POSITION_MAX}%`); }
     if(posCap(row)&&posPct>THRESHOLDS.SINGLE_STOCK_MAX){ flags.position_oversized=true; reasons.push(`單一持股 ${posPct.toFixed(1)}% > 上限 ${THRESHOLDS.SINGLE_STOCK_MAX}%`); }
-  }
-  if(row.track==='satellite'&&row.plPct!=null&&row.plPct<THRESHOLDS.SAT_LOSS_ALERT&&flags.stop_loss_triggered){
-    flags.discipline_violation=true;
-    reasons.push(`衛星虧損 ${row.plPct.toFixed(1)}% 超過 ${THRESHOLDS.SAT_LOSS_ALERT}% 且已破月線 — 違反停損紀律`);
   }
   const bad=flags.stop_loss_triggered||flags.position_oversized||flags.discipline_violation;
   const s=mkSignal('risk',bad?'ACTION':'OK',null,reasons.length?reasons:['風控檢查通過'],'framework');
@@ -91,24 +87,22 @@ function fwDiversification(c){
   Object.entries(c.byInd).forEach(([k,v])=>{ sectorW[k]=v/g*100; });
   Object.entries(sectorW).forEach(([k,w])=>{
     if(k==='未分類'){ if(w>0) flags.push(`有 ${w.toFixed(1)}% 的持股還沒抓到產業，集中度可能更高`); return; }   // 不知道產業，不能當成同一個產業
-    if(k!=='ETF'&&w>THRESHOLDS.SINGLE_SECTOR_MAX) flags.push(`產業超標：${k} ${w.toFixed(1)}% > ${THRESHOLDS.SINGLE_SECTOR_MAX}%`);
+    if(!isFundInd(k)&&w>=THRESHOLDS.SINGLE_SECTOR_MAX) flags.push(`${k}${k==='半導體業'&&c.tsmc.via?'含 0050 裡的台積電':''} 占 ${w.toFixed(1)}%，上限 ${THRESHOLDS.SINGLE_SECTOR_MAX}%`);
   });
-  // 單一因子暴露：半導體/電子零組件/其他電子 視為同一「科技因子」
-  const techKeys=Object.keys(sectorW).filter(k=>/半導體|電子|光電|電腦|通信|資訊|美股/.test(k));
-  const factorW=techKeys.reduce((s,k)=>s+sectorW[k],0);
-  if(factorW>THRESHOLDS.SINGLE_FACTOR_MAX) flags.push(`科技單一因子 ${factorW.toFixed(1)}% > ${THRESHOLDS.SINGLE_FACTOR_MAX}% — 嚴重暴露`);
-  const defPct=(c.byTrack.defense||0)/g*100;
-  if(defPct<THRESHOLDS.DEFENSE_MIN) flags.push(`防禦層 ${defPct.toFixed(1)}% < 下限 ${THRESHOLDS.DEFENSE_MIN}%`);
+  // 單一因子暴露：電子各產業加整個 0050，視為同一個科技因子
+  const factorW=c.tech/g*100, defMin=tarGet().defense, defPct=(c.byTrack.defense||0)/cashSplit(c).base*100, defLow=defPct<defMin-.05;
+  if(factorW>=THRESHOLDS.SINGLE_FACTOR_MAX) flags.push(`科技股加 0050 占 ${factorW.toFixed(1)}%，上限 ${THRESHOLDS.SINGLE_FACTOR_MAX}%`);
+  if(defLow) flags.push(`防禦倉 ${defPct.toFixed(1)}%，目標 ${defMin}% 以上`);
   // 缺乏的防禦性板塊建議
   const has=k=>Object.keys(sectorW).some(x=>x.includes(k));
   const missing=[];
-  if(!has('電信')&&!has('通信網路')) missing.push('電信（如 2412 中華電）');
-  if(!has('食品')) missing.push('食品（如 1216 統一）');
-  if(!has('金融')) missing.push('金融（如 2881 富邦金）');
+  if(!has('電信')&&!has('通信網路')) missing.push('電信');
+  if(!has('食品')) missing.push('食品');
+  if(!has('金融')) missing.push('金融');
   const s=mkSignal('diversification',flags.length?'FLAG':'OK',
     Math.max(0,100-flags.length*25),
     flags.length?flags:['集中度檢查通過'],'framework');
-  s.sector_weights=sectorW; s.factor_exposure=factorW; s.suggested_sectors=missing;
+  s.sector_weights=sectorW; s.factor_exposure=factorW; s.suggested_sectors=defLow?missing:[];   // 防禦倉夠了就不再叫人補
   return s;
 }
 
@@ -263,13 +257,13 @@ async function runInstitutional(){
   let health=100; const flags=[], actions=[];
   perStock.forEach(p=>{
     const nm=p.row.name||p.row.t;
-    if(p.risk.flags.discipline_violation){ health-=15; flags.push(`${nm} 違反停損紀律`); actions.push({pri:1,txt:`${nm}：停損（${p.row.plPct!=null?p.row.plPct.toFixed(1)+'%':''} 已破月線）`}); }
-    else if(p.risk.flags.stop_loss_triggered){ health-=8; flags.push(`${nm} 觸發月線停損`); actions.push({pri:2,txt:`${nm}：分批出場，已跌破月線`}); }
+    if(p.risk.flags.discipline_violation){ health-=15; flags.push(`${nm} 違反停損紀律`); actions.push({pri:1,txt:`${nm}：${p.risk.reasons[0]}`}); }
+    else if(p.risk.flags.stop_loss_triggered){ health-=8; flags.push(`${nm} 觸發月線停損`); actions.push({pri:2,txt:`${nm}：${p.risk.reasons[0]}`}); }
     if(p.risk.flags.position_oversized){ health-=5; flags.push(`${nm} 部位超標`); actions.push({pri:3,txt:`${nm}：減碼至紀律上限內`}); }
     if(p.value.verdict==='Step4 通過'&&p.tech.verdict==='HOLD/BUY') actions.push({pri:4,txt:`${nm}：估值＋技術雙訊號正向，可評估加碼（F6+F4）`});
   });
   divSig.reasons.forEach(r=>{ if(divSig.verdict==='FLAG'){ health-=8; flags.push(r); } });
-  if(divSig.suggested_sectors.length) actions.push({pri:5,txt:`補防禦板塊：${divSig.suggested_sectors.join('、')}`});
+  if(divSig.suggested_sectors.length) actions.push({pri:5,txt:`防禦倉不足，還沒有的防禦類產業：${divSig.suggested_sectors.join('、')}`});
   if(gdSig.verdict==='IMBALANCE'){ health-=6; flags.push('成長/股息配置失衡'); }
   if(sentSig.score>THRESHOLDS.SENTIMENT_GREED){ health-=5; flags.push('情緒過熱（proxy）'); }
   health=Math.max(0,Math.round(health));
@@ -297,7 +291,7 @@ function renderInstitutional(){
   <div class="sheet mt-4 overflow-x-auto" style="padding:4px 16px"><table class="tbl" style="min-width:680px"><thead><tr><th>標的</th><th>趨勢</th><th class="n">RSI</th><th>技術判定</th><th>風控</th><th>本益比</th></tr></thead><tbody>
     ${R.perStock.map(p=>{ const t=p.tech, bad=p.risk.verdict==='ACTION'; return `<tr><td class="font-semibold whitespace-nowrap">${esc(p.row.name||p.row.t)}</td><td class="whitespace-nowrap">${t.trend||'—'}</td><td class="n">${t.rsi!=null?t.rsi.toFixed(0):'—'}</td><td class="whitespace-nowrap">${TECH_ZH[t.verdict]||esc(t.verdict||'—')}</td><td>${dot(bad?'bad':'good')}<span class="ml-2">${bad?esc(p.risk.reasons[0]):'通過'}</span></td><td class="whitespace-nowrap">${esc(VERDICT_ZH[p.value.verdict]||p.value.verdict)}</td></tr>`; }).join('')}</tbody></table></div>
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4 items-start">
-    ${card(H('分散程度',ok(R.divSig,'OK'))+li(R.divSig.reasons)+`<p class="text-xs c-mute mt-2">科技類股合計 ${R.divSig.factor_exposure.toFixed(1)}%，上限 ${THRESHOLDS.SINGLE_FACTOR_MAX}%</p>`)}
+    ${card(H('分散程度',ok(R.divSig,'OK'))+li(R.divSig.reasons)+`<p class="text-xs c-mute mt-2">科技股加 0050 合計 ${R.divSig.factor_exposure.toFixed(1)}%，上限 ${THRESHOLDS.SINGLE_FACTOR_MAX}%</p>`)}
     ${card(H('成長與股息',ok(R.gdSig,'OK'))+li(R.gdSig.reasons)+`<p class="text-xs c-mute mt-2">${R.gdSig.classified.map(x=>esc(x.name)+' '+esc(x.type)+(x.yield!=null?' '+x.yield.toFixed(1)+'%':'')).join('、')}</p>`)}
     ${card(H('情緒',`<span class="src">${esc(R.sentSig.verdict)} ${R.sentSig.score}</span>`)+li(R.sentSig.reasons)+`<p class="mt-2">${esc(R.sentSig.action_bias)}</p>`)}
   </div>

@@ -29,7 +29,7 @@ function nwFromPf(){ const c=pfCompute(), tw=c.rows.reduce((s,r)=>s+(isTWt(r.t)?
 function nwHeadHTML(){
   const data=nwSort(getNWData()), ym=nwYm(), s=data.find(x=>x.ym===ym)||{ym}, prev=data.filter(x=>x.ym<ym).pop(), ly=data.find(x=>x.ym===nwYm(new Date(new Date().getFullYear()-1,new Date().getMonth(),1))), nw=nwNetWorth(s), filled=nwAssets(s)>0||nwN(s.debt)>0;
   const st=(l,v,sub,c)=>`<div><span>${l}</span><b class="${c||''}">${v}</b><span>${sub||'&nbsp;'}</span></div>`, dif=p=>p&&filled?nw-nwNetWorth(p):null;
-  return `<div class="stats" style="margin:0 0 20px;border-top:0">${st(ym+' 淨資產',filled?Math.round(nw).toLocaleString():'還沒填')}${st('較上次紀錄',sgn(dif(prev),0),prev?prev.ym:'沒有前期資料',upCls(dif(prev)))}${st('較去年同月',sgn(dif(ly),0),ly?ly.ym:'沒有去年資料',upCls(dif(ly)))}${st('總負債',Math.round(nwN(s.debt)).toLocaleString(),nwAssets(s)?'占資產 '+(nwN(s.debt)/nwAssets(s)*100).toFixed(0)+'%':'')}</div>`;
+  return `<div class="stats" style="margin:0 0 20px;border-top:0">${st(ym+' 淨資產',filled?Math.round(nw).toLocaleString():'還沒填')}${st('較上次紀錄',sgn(dif(prev),0),prev?prev.ym:'沒有前期資料',upCls(dif(prev)))}${st('較去年同月',sgn(dif(ly),0),ly?ly.ym:'沒有去年資料',upCls(dif(ly)))}${st('總負債',Math.round(nwN(s.debt)).toLocaleString(),nwAssets(s)?'占資產 '+(nwN(s.debt)/nwAssets(s)*100).toFixed(0)+'%':'')}</div>${filled?`<div class="mb-4">${goalLine(nw)}</div>`:''}`;
 }
 function nwMixHTML(s){
   const t=nwAssets(s); if(!t) return NO('填入資產後顯示配置。');
@@ -37,7 +37,14 @@ function nwMixHTML(s){
 }
 function nwChecksHTML(s){
   const t=nwAssets(s), p=k=>t?nwN(s[k])/t*100:0, liq=nwN(s.cash)+nwN(s.bank); if(!t) return NO('填入資產後開始檢核。');
-  return `<table class="w-full"><tbody>${[['備用金 9 萬以上，約三個月開銷',liq>=90000,liq.toLocaleString()],['台股低於 60%',p('twStock')<60,p('twStock').toFixed(1)+'%'],['美股 15% 以上',p('usStock')>=15,p('usStock').toFixed(1)+'%'],['加密資產不超過 7%',p('crypto')<=7,p('crypto').toFixed(1)+'%'],['現金與存款 8% 以上',liq/t*100>=8,(liq/t*100).toFixed(1)+'%']].map(([l,ok,v])=>`<tr class="border-b border-slate-100 last:border-0"><td class="py-2">${dot(ok?'good':'bad')}<span class="ml-2">${l}</span></td><td class="py-2 text-right font-semibold ${ok?'':'c-bad'}">${v}</td></tr>`).join('')}</tbody></table>`;
+  const rs=planGet().reserve, st=nwN(s.twStock)+nwN(s.usStock), us=st?nwN(s.usStock)/st*100:0, tar=tarGet().overseas;   // 預備金與海外目標跟持股頁用同一份設定
+  return `<table class="w-full"><tbody>${[rs!=null?[`現金與存款不低於預備金 ${rs.toLocaleString()}`,liq>=rs,liq.toLocaleString()]:[`現金與存款 ${RESERVE_DEF}% 以上，還沒填預備金`,liq/t*100>=RESERVE_DEF,(liq/t*100).toFixed(1)+'%'],...(st?[[`美股占股票 ${tar}% 以上`,us>=tar-.05,us.toFixed(1)+'%']]:[]),['加密資產不超過 7%',p('crypto')<=7,p('crypto').toFixed(1)+'%']].map(([l,ok,v])=>`<tr class="border-b border-slate-100 last:border-0"><td class="py-2">${dot(ok?'good':'bad')}<span class="ml-2">${l}</span></td><td class="py-2 text-right font-semibold ${ok?'':'c-bad'}">${v}</td></tr>`).join('')}</tbody></table>`;
+}
+// 走勢圖與歷史表格：改數字時跟上面的總額一起更新
+function nwHistHTML(data){
+  const hist=data.filter(x=>nwAssets(x)>0||nwN(x.debt)>0); if(!hist.length) return '';
+  return `${hist.length>=2?card(H('淨資產走勢')+chartBox('cvNWLine',210),'mt-4'):''}
+    <div class="sheet mt-4 overflow-x-auto" style="padding:4px 16px"><table class="tbl"><thead><tr><th>月份</th><th class="n">淨資產</th><th class="n">投資</th><th class="n">現金與存款</th><th class="n">負債</th></tr></thead><tbody>${hist.slice(-12).reverse().map(x=>`<tr><td>${esc(x.ym)}</td><td class="n font-semibold">${Math.round(nwNetWorth(x)).toLocaleString()}</td><td class="n">${Math.round(nwN(x.twStock)+nwN(x.usStock)+nwN(x.crypto)+nwN(x.other)).toLocaleString()}</td><td class="n">${Math.round(nwN(x.cash)+nwN(x.bank)).toLocaleString()}</td><td class="n">${Math.round(nwN(x.debt)).toLocaleString()}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function nwDrawLine(sorted){
   nwChart=killChart(nwChart); const pts=sorted.filter(s=>nwAssets(s)>0).slice(-24); if(pts.length<2) return;
@@ -45,17 +52,16 @@ function nwDrawLine(sorted){
     options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>Math.round(c.parsed.y).toLocaleString()}}},scales:{x:{grid:{display:false}},y:{position:'right',ticks:{maxTicksLimit:5,callback:v=>(v/10000).toLocaleString()+' 萬'}}}}});
 }
 function nwRefresh(){ const data=nwSort(getNWData()), s=data.find(x=>x.ym===nwYm())||{}, set=(id,h)=>{ const e=document.getElementById(id); if(e) e.innerHTML=h; };
-  set('nwHead',nwHeadHTML()); set('nwMix',nwMixHTML(s)); set('nwChecks',nwChecksHTML(s)); nwDrawLine(data); }
+  set('nwHead',nwHeadHTML()); set('nwMix',nwMixHTML(s)); set('nwChecks',nwChecksHTML(s)); nwChart=killChart(nwChart); set('nwHist',nwHistHTML(data)); nwDrawLine(data); }
 
 function renderNetworth(){
-  const data=nwSort(getNWData()), ym=nwYm(), s=data.find(x=>x.ym===ym)||{ym}, hist=data.filter(x=>nwAssets(x)>0||nwN(x.debt)>0), prev=data.some(x=>x.ym<ym&&nwAssets(x)>0);
+  const data=nwSort(getNWData()), ym=nwYm(), s=data.find(x=>x.ym===ym)||{ym}, prev=data.some(x=>x.ym<ym&&nwAssets(x)>0);
   const f=(k,l)=>numField('nw_'+k,l,s[k],`nwSaveField('${ym}','${k}',this.value)`);
   document.getElementById('networthPanel').innerHTML=`<div class="fade-in"><div id="nwHead">${nwHeadHTML()}</div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
       ${card(H(ym+' 快照','<span class="src">新台幣，每月填一次</span>')+`<div class="flex gap-2 flex-wrap mb-2">${prev?'<button class="btn" onclick="nwCopyPrev()">沿用上次數字</button>':''}${PF.holdings.some(h=>h.shares>0)?'<button class="btn" onclick="nwFromPf()">帶入持股市值</button>':''}</div>${NW_FIELDS.map(([k,l])=>f(k,l)).join('')}${f('debt','總負債')}`)}
       <div class="space-y-4">${card(H('資產配置')+`<div id="nwMix">${nwMixHTML(s)}</div>`)}${card(H('配置檢核',srcBadge('framework'))+`<div id="nwChecks">${nwChecksHTML(s)}</div>`)}</div></div>
-    ${hist.length>=2?card(H('淨資產走勢')+chartBox('cvNWLine',210),'mt-4'):''}
-    ${hist.length?`<div class="sheet mt-4 overflow-x-auto" style="padding:4px 16px"><table class="tbl"><thead><tr><th>月份</th><th class="n">淨資產</th><th class="n">投資</th><th class="n">現金與存款</th><th class="n">負債</th></tr></thead><tbody>${hist.slice(-12).reverse().map(x=>`<tr><td>${esc(x.ym)}</td><td class="n font-semibold">${Math.round(nwNetWorth(x)).toLocaleString()}</td><td class="n">${Math.round(nwN(x.twStock)+nwN(x.usStock)+nwN(x.crypto)+nwN(x.other)).toLocaleString()}</td><td class="n">${Math.round(nwN(x.cash)+nwN(x.bank)).toLocaleString()}</td><td class="n">${Math.round(nwN(x.debt)).toLocaleString()}</td></tr>`).join('')}</tbody></table></div>`:''}
+    <div id="nwHist">${nwHistHTML(data)}</div>
     <p class="foot">資料只存在這台裝置，不會上傳。僅供個人記錄，非投資建議</p></div>`;
   nwDrawLine(data);
 }
