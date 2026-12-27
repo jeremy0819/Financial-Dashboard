@@ -188,13 +188,13 @@ function uiSave(patch){
 
 // ─── 全站搜尋（代號或中文名；最近查詢 / 我的持股 / 常用）────────
 const SYM={list:null,loading:null}; let searchSel=-1, searchHits=[];
-function symName(t){ const h=PF.holdings.find(x=>x.ticker===t&&x.name); return QNAME[t]||(h&&h.name)||(pfPrices[t]&&pfPrices[t].name)||(DB[t]&&DB[t].co.split(' ')[0])||''; }
+function symName(t){ const h=PF.holdings.find(x=>x.ticker===t&&x.name), s=SYM.list&&SYM.list.find(x=>x[0]===t); return QNAME[t]||(h&&h.name)||(pfPrices[t]&&pfPrices[t].name)||(DB[t]&&DB[t].co.split(' ')[0])||(s&&s[1])||''; }
 // 全市場代號表：第一次真的需要時才抓一次
 function symLoad(){
   if(SYM.list) return Promise.resolve(SYM.list);
   if(!SYM.loading) SYM.loading=fmGet('TaiwanStockInfo','',daysAgo(30),{silent:true}).then(rows=>{
-    const m=new Map(); rows.forEach(r=>{ if(r.type==='emerging'||!/^\d{4,6}[A-Z]?$/.test(r.stock_id||'')) return; m.set(r.stock_id+(r.type==='tpex'?'.TWO':'.TW'),r.stock_name||''); });
-    if(m.size) SYM.list=[...m]; SYM.loading=null; return SYM.list||[]; });
+    const m=new Map(); rows.forEach(r=>{ if(r.type==='emerging'||!/^\d{4,6}[A-Z]?$/.test(r.stock_id||'')) return; const k=r.stock_id+(r.type==='tpex'?'.TWO':'.TW'); if(!m.has(k)) m.set(k,[k,r.stock_name||'',r.industry_category||'']); });   // [代號, 名稱, 產業]
+    if(m.size) SYM.list=[...m.values()]; SYM.loading=null; return SYM.list||[]; });
   return SYM.loading;
 }
 function searchFind(q){
@@ -276,7 +276,7 @@ function exportPDF(){
 function pfLoad(){
   PF=lsGet(PF_KEY,{holdings:[],cash:0});
   if(!Array.isArray(PF.holdings)) PF.holdings=[];
-  PF.holdings=PF.holdings.filter(h=>h&&typeof h==='object').map(h=>({...h,ticker:pfNorm(h.ticker),
+  PF.holdings=PF.holdings.filter(h=>h&&typeof h==='object').map(h=>({...h,ticker:pfNorm(h.ticker),name:h.name===h.ticker?'':h.name,
     track:['core','satellite','defense'].includes(h.track)?h.track:'satellite',
     shares:Math.max(0,+h.shares||0),cost:Math.max(0,+h.cost||0),cut:/^\d{4}-\d\d-\d\d$/.test(h.cut||'')?h.cut:undefined}));
   PF.cash=Math.max(0,+PF.cash||0);

@@ -4,7 +4,7 @@
 
 GitHub Pages 靜態網站，個人自用投資工具。  
 即時儀表板（行情 + 專家會診 + 後續建議 + 資產配置 + 新聞）→ 個股會診與六層次分析 → 個人資產 → 投資試算。  
-目前版本：**v11.1**
+目前版本：**v11.2**
 
 Live URL: https://jeremy0819.github.io/Financial-Dashboard/
 
@@ -163,10 +163,15 @@ calc       —                                        calc
 ## 資產顧問（src/advisor.js）
 
 - 網址 `#portfolio/advisor`。上半是更新持股（`advTrade()` 記一筆，或展開共用的 `pfTableHTML()` 直接改），下半是報告
+- 三種登記方式 `ADV_SIDE`：**已持有**（設定股數與平均成本，不動現金，沒有持股時預設用它）、買進、賣出。登記與第一次填現金是補資料，不列入「更新前後」比較
+- **歸類（核心 / 衛星）一定要在表單上看得到**，新股票預設核心倉。歸類決定上限（15% 或 5%）和停損，默默歸類會讓報告叫人賣掉大半持股（v11.1 發生過）
 - 記帳規則：買進用加權平均成本；原本沒填成本就維持未知；賣出成本不變，賣光移除；美股用 `pfFx` 換算後增減現金；現金不足的部分視為新投入的資金；不計手續費與稅
 - 報告順序：結論 → 更新前後對照 → 最新趨勢對你的影響 → 風險 → 配置 → 逐檔建議 → 新聞。全部是規則推算，結論來自 `allocPlan()` 與 `marketVerdict()`，不另外發明分數
 - 風險 `advRisk()`：以**目前股數**回推近 60 日，與加權指數逐日比；美股收盤在台股之後，要對齊到前一天；至少 40 個共同報酬才計算；不含匯率變動與股息
 - 停損進度 `brokeState()`：破月線先減一半 → `h.cut` 記下日期 → 觀察三個交易日 → 沒站回才建議賣其餘。站回月線或買回就清掉。不可移除，否則賣完一半後會一直被叫再賣一半
+- `allocPlan()` 與 `stockPlan()` 的賣出股數必須一致（E2E 有測）；超過總資產一成的調整一律分三批
+- 產業或本益比沒抓到時要講出來；未知產業不能當成一個產業，也不能算通過
+- 損益標籤用 `dayLabel()`：資料不是今天的就標日期，不寫「今日」
 - 每天最後一次報告摘要存 `kaku_report_v1`（最多 90 筆，含在備份），供「跟上次報告比」；報價不齊時不存
 - 盤中自動重算不可清掉表單輸入（E2E 有測）
 - AI 解讀 `advAI()` 只在有 Worker 時出現，送出前 confirm；只送名稱、比重、損益百分比與趨勢，**不送金額、股數、成本**（E2E 有測）
@@ -288,7 +293,7 @@ git push origin main
 - **`'unsafe-inline'`**：因大量 inline `onclick`，script-src 暫時保留；要移除需先把事件改成 `addEventListener`
 - `target="_blank"` 必須加 `rel="noopener noreferrer"`；全站 `referrer: no-referrer`
 - **本機備份**：`exportBackup()` / `importBackup()` 只處理 `backupKeys()` 白名單內的 key，**不含** Worker token 與 Fugle 金鑰；還原前每筆都 parse + `cleanDeep`
-- src 腳本帶 `?v=11.1` cache-busting，改版時與 `VERSION` 一起更新
+- src 腳本帶 `?v=11.2` cache-busting，改版時與 `VERSION` 一起更新
 
 ---
 
