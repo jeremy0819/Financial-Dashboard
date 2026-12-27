@@ -55,7 +55,7 @@ function lsGet(key,fallback){
 function lsGetStr(key){ try{ return cleanDeep(String(localStorage.getItem(key)||'')); }catch(e){ return ''; } }
 
 // ─── 本機備份 / 還原（資料永遠不離開你的裝置；Worker token 不納入備份）────
-function backupKeys(){ return [PF_KEY,UI_KEY,DARK_KEY,GOAL_KEY,ALERT_KEY,NW_KEY,PL_KEY,SF_KEY,DL_KEY,RP_KEY]; }
+function backupKeys(){ return [PF_KEY,UI_KEY,DARK_KEY,GOAL_KEY,ALERT_KEY,NW_KEY,PL_KEY,SF_KEY,DL_KEY,RP_KEY,PLAN_KEY]; }
 function exportBackup(){
   const data={app:'kaku-finance-os',version:VERSION,exported:new Date().toISOString(),items:{}};
   backupKeys().forEach(k=>{ try{ const v=localStorage.getItem(k); if(v!=null) data.items[k]=v; }catch(e){} });
@@ -274,12 +274,12 @@ function exportPDF(){
 
 // ─── PF LOAD/SAVE ────────────────────────────────────────
 function pfLoad(){
-  PF=lsGet(PF_KEY,{holdings:[],cash:0});
+  PF=lsGet(PF_KEY,{holdings:[],cash:0}); let moved=0;
   if(!Array.isArray(PF.holdings)) PF.holdings=[];
   PF.holdings=PF.holdings.filter(h=>h&&typeof h==='object').map(h=>({...h,ticker:pfNorm(h.ticker),name:h.name===h.ticker?'':h.name,
-    track:['core','satellite','defense'].includes(h.track)?h.track:'satellite',
+    track:!Object.keys(TRACKS).includes(h.track)?trackFor(pfNorm(h.ticker)):PF.v!==2&&h.track==='core'&&trackFor(pfNorm(h.ticker))==='overseas'?(moved++,'overseas'):h.track,   // v11.3 新增海外倉：原本放在核心的海外標的搬過去一次，之後照使用者的選擇
     shares:Math.max(0,+h.shares||0),cost:Math.max(0,+h.cost||0),cut:/^\d{4}-\d\d-\d\d$/.test(h.cut||'')?h.cut:undefined}));
-  PF.cash=Math.max(0,+PF.cash||0);
+  PF.cash=Math.max(0,+PF.cash||0); PF.v=2; if(moved){ pfSave(); toast(`${moved} 檔海外標的已從核心倉移到新的海外倉，可以在持股表格改回來`); }
   quoteLoad();   // 上次的收盤價先顯示，再於背景更新
 }
 function pfSave(){ try{ localStorage.setItem(PF_KEY,JSON.stringify(PF)); }catch(e){} }

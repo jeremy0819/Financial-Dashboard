@@ -17,7 +17,7 @@ function watchToggle(t){
 const heldList=()=>[...new Set(PF.holdings.filter(h=>h.ticker&&h.shares>0).map(h=>h.ticker))];
 function hmList(){ return [...new Set([...heldList(),...watchGet()])].map(t=>({t,name:symName(t)||t,held:heldList().includes(t)})); }
 function hmCompute(){ // 沒有持股時，用使用者填的可投入金額試算配置
-  const c=pfCompute(); if(c.gross>0) return c; const g=Math.max(0,+lsGet(UI_KEY,{}).plan||0); return {...c,gross:g,byTrack:{core:0,satellite:0,defense:g},planning:true};
+  const c=pfCompute(); if(c.gross>0) return c; const g=Math.max(0,+lsGet(UI_KEY,{}).plan||0); return {...c,gross:g,cash:g,byTrack:{core:0,overseas:0,satellite:0,defense:0,cash:g},planning:true};
 }
 
 // ─── 版面 ────────────────────────────────────────────────
@@ -105,16 +105,17 @@ function hmAdvice(c,A,rows){
   const out=[], add=(tone,b,s,go)=>out.push({tone,b,s,go}), sr=t=>`quickRun("${esc(t)}")`, T=mktTempData&&calcMktTemp(mktTempData), own=!c.planning;
   getAlerts().filter(alertHit).forEach(a=>add('bad',`${symName(a.ticker)||a.ticker} ${a.type==='above'?'漲到':'跌到'}你設的 ${a.targetPrice.toLocaleString()}`,`現價 ${pfPrices[a.ticker].price.toLocaleString()}`,sr(a.ticker)));
   A.sells.forEach(s=>add(s.bad?'bad':'warn',`${s.name} ${sellText(s)}${sellMore(s)}`,s.why,sr(s.t)));
-  if(A.short) add('warn',`新資金先補現金 ${nt(A.short)}`,'補到目標之前不加碼','navTo("portfolio/holdings")');
+  if(A.short) add('warn',`預備金還差 ${nt(A.short)}`,'補足之前不買股票','navTo("portfolio/holdings")');
   const pick=rows.filter(r=>!r.held&&r.V.act==='BUY'), top=pick.sort((a,b)=>b.V.score-a.V.score)[0];
-  A.buys.forEach(b=>add('good',b.amt?`${ALLOC_NAME[b.k]}可以買進 ${nt(b.amt)}`:'衛星倉先不補',(b.amt>A.g*.1?`分三批，每批 ${nt(b.amt/3)}。`:'')+(b.k==='satellite'&&b.amt&&top?`觀察名單裡會診偏多的是 ${top.name}，單檔不超過 5%`:b.why),b.k==='satellite'&&b.amt&&top?sr(top.t):'navTo("portfolio/holdings")'));
+  A.buys.forEach(b=>add(b.amt?'good':'warn',b.amt?`${ALLOC_NAME[b.k]}可以買進 ${nt(b.amt)}`:`${ALLOC_NAME[b.k]}先不補`,(b.amt>A.g*.1?`分三批，每批 ${nt(b.amt/3)}。`:'')+(b.k==='satellite'&&b.amt&&top?`觀察名單裡會診偏多的是 ${top.name}，單檔不超過 ${THRESHOLDS.SAT_POSITION_MAX}%`:b.why),b.k==='satellite'&&b.amt&&top?sr(top.t):'navTo("portfolio/holdings")'));
+  if(A.ladder&&A.ladder.pool-A.ladder.go>1) add('na',`其餘 ${nt(A.ladder.pool-A.ladder.go)} 先留著，分檔投入`,A.ladder.text,own?'navTo("portfolio/advisor")':'setMode("market")');
   if(own) rows.filter(r=>r.held&&r.V.act==='AVOID'&&!A.sells.some(s=>s.t===r.t)).forEach(r=>add('warn',`${r.name} 會診偏空，不要加碼`,r.V.why,sr(r.t)));
-  rows.filter(r=>r.held&&Math.abs(r.q.chgPct||0)>=5).forEach(r=>add('warn',`${r.name} 今天 ${sgn(r.q.chgPct,1,'%')}`,(NEWS.get(r.t)||[])[0]?NEWS.get(r.t)[0].title:'看看發生什麼事',sr(r.t)));
+  rows.filter(r=>r.held&&Math.abs(r.q.chgPct||0)>=5).forEach(r=>add('warn',`${r.name} ${r.q.date&&r.q.date!==twNow().date?fmtDate(r.q.date):'今天'} ${sgn(r.q.chgPct,1,'%')}`,(NEWS.get(r.t)||[])[0]?NEWS.get(r.t)[0].title:'看看發生什麼事',sr(r.t)));
   if(!own||!A.buys.some(b=>b.k==='satellite'&&b.amt)) pick.slice(0,own?1:3).forEach(r=>add('good',`${r.name} 會診偏多，可以研究`,`${r.V.why}。${stockPlan(r.r,r.t,r.V).steps[0]||''}`,sr(r.t)));
   if(!own) rows.filter(r=>r.V.act==='AVOID').slice(0,2).forEach(r=>add('warn',`${r.name} 會診偏空，先不要買`,r.V.why,sr(r.t)));
   // 等訊號：離月線不到 4%，站回去就轉強
   rows.filter(r=>!r.held&&r.V.act==='HOLD'&&r.q.ma20&&r.r.price<r.q.ma20&&r.q.ma20/r.r.price<1.04).sort((a,b)=>a.q.ma20/a.r.price-b.q.ma20/b.r.price).slice(0,own?1:3).forEach(r=>add('na',`等 ${r.name} 站回月線 ${px(r.q.ma20)}`,`現價 ${px(r.r.price)}，還差 ${((r.q.ma20/r.r.price-1)*100).toFixed(1)}%。在個股頁可以設到價提醒`,sr(r.t)));
-  if(!own&&!c.gross) add('na','填入可投入的金額','資產配置會算出核心、衛星、現金各放多少','document.querySelector("#hmAlloc input").focus()');
+  if(!own&&!c.gross) add('na','填入可投入的金額','資產配置會算出核心、海外、衛星、防禦各放多少','document.querySelector("#hmAlloc input").focus()');
   if(T&&T.score<40) add('good',`台股溫度 ${T.score}，偏冷`,T.level.advice,'setMode("market")');
   if(T&&T.score>=70) add('warn',`台股溫度 ${T.score}，偏熱`,T.level.advice,'setMode("market")');
   if(own&&!getNWData().some(s=>s.ym===nwYm()&&nwAssets(s)>0)) add('na','這個月的淨資產還沒記','大約一分鐘','setMode("networth")');
@@ -122,13 +123,13 @@ function hmAdvice(c,A,rows){
   return `<h2 class="h">後續建議 <span class="src">依急迫程度排列</span></h2>${out.length?`<ul class="todo">${out.slice(0,7).map(li).join('')}</ul>`:`<p class="mt-2">${HM.loading||A.missing.length?'等資料到齊後給建議。':'現在沒有需要處理的事，維持計畫。'}</p>`}`;
 }
 function hmAlloc(c,A){
-  const seg=`<div class="seg" role="group" aria-label="風險程度">${Object.keys(ALLOC).map(k=>`<button class="${k===riskKey()?'on':''}" aria-pressed="${k===riskKey()}" onclick="allocSet('${k}')">${ALLOC[k][0]}</button>`).join('')}</div>`;
-  const head=`<div class="flex items-center justify-between gap-3 flex-wrap mb-3"><h2 class="h">資產配置</h2>${seg}</div>`;
+  const head=`<div class="flex items-center justify-between gap-3 flex-wrap mb-3"><h2 class="h">資產配置</h2>${riskSeg()}</div>`;
   if(!c.planning) return head+allocBars(A)+allocAfter(A)+hmIndustry(c);
   return `${head}<label class="row-in"><span>可投入的金額</span><input class="fld" type="number" min="0" step="10000" value="${c.gross||''}" placeholder="例如 500000" onchange="hmPlan(this.value)"></label>${allocBars(A,true)}`;
 }
 function hmIndustry(c){ if(pfMissing(c).length) return ''; const L=Object.entries(c.byInd).filter(([k])=>k!=='未分類').sort((a,b)=>b[1]-a[1]).slice(0,4); const unk=(c.byInd['未分類']||0)/c.gross*100; if(L.length<2&&!unk) return '';
-  return `<h3 class="h mt-4 mb-1">產業分布 <span class="src">占總資產，單一產業上限 35%</span></h3>${L.map(([k,v])=>{ const p=v/c.gross*100, over=k!=='ETF'&&p>=35; return `<div class="al in"><span>${esc(k)}</span><div class="al-b"><i style="width:${Math.min(100,p)}%;background:var(--mass-line)"></i>${k==='ETF'?'':'<u style="left:35%"></u>'}</div><b>${p.toFixed(0)}%</b><small class="${over?'c-bad':''}">${over?'超過上限':k==='ETF'?'本身已分散':''}</small></div>`; }).join('')}${unk?`<p class="al-k">另有 ${unk.toFixed(0)}% 還沒抓到產業資料，沒有列入。</p>`:''}`; }
+  const lim=THRESHOLDS.SINGLE_SECTOR_MAX, ts=(c.tsmc.direct+c.tsmc.via)/c.gross*100;
+  return `<h3 class="h mt-4 mb-1">產業分布 <span class="src">占總資產，單一產業上限 ${lim}%</span></h3>${L.map(([k,v])=>{ const p=v/c.gross*100, fund=isFundInd(k), over=!fund&&p>=lim; return `<div class="al in"><span>${esc(k==='ETF'&&c.tsmc.via?'ETF 其他成分':k)}</span><div class="al-b"><i style="width:${Math.min(100,p)}%;background:var(--mass-line)"></i>${fund?'':`<u style="left:${lim}%"></u>`}</div><b>${p.toFixed(0)}%</b><small class="${over?'c-bad':''}">${over?'超過上限':''}</small></div>`; }).join('')}${c.tsmc.via?`<p class="al-k">台積電等效 <b>${ts.toFixed(0)}%</b>：直接持有 ${(c.tsmc.direct/c.gross*100).toFixed(0)}%，加上 0050 裡的 ${(c.tsmc.via/c.gross*100).toFixed(0)}%（以 ${planGet().w0050}% 計，已算進半導體業）。</p>`:''}${unk?`<p class="al-k">另有 ${unk.toFixed(0)}% 還沒抓到產業資料，沒有列入。</p>`:''}`; }
 function hmPlan(v){ uiSave({plan:Math.min(1e12,Math.max(0,Math.round(+v)||0))}); const a=document.activeElement; if(a&&a.blur) a.blur(); hmPaint(); }
 
 // ─── 持股與觀察名單 ───────────────────────────────────────
